@@ -1,0 +1,51 @@
+# CIC-Trap4Phish — final project dependencies
+#
+# Python 3.11.x required (fl-multimodal/pyproject.toml pins >=3.11,<3.12).
+#
+#   py -3.11 -m venv .venv
+#   .\.venv\Scripts\Activate.ps1        # Windows
+#   source .venv/bin/activate           # Linux / WSL / macOS
+#   python -m pip install --upgrade pip
+#   pip install -r requirements.txt
+#
+# Every version below was installed and verified together on
+# Windows 11 / Python 3.11.9 (CPU-only torch). The four final
+# experiments and the Streamlit frontend all run on this set.
+
+# ---- Federated learning ----
+# flwr[simulation] pulls in ray, which drives the 3-client simulation.
+flwr[simulation]==1.35.0
+ray==2.55.1
+
+# ---- Deep learning (MFL encoders + shared classifier) ----
+torch==2.13.0
+
+# ---- Traditional ML baselines: Random Forest + XGBoost ----
+scikit-learn==1.9.0
+xgboost==3.2.0
+joblib==1.6.0
+
+# ---- Data handling ----
+numpy==2.2.6
+pandas==2.3.3
+scipy==1.17.1
+
+# ---- Plotting (matplotlib only; seaborn is deliberately not used) ----
+matplotlib==3.11.1
+
+# ---- Explainability ----
+shap==0.51.0
+lime==0.2.0.1
+
+# ---- Raw-file feature extraction ----
+# PDF   -> pymupdf (import name: pymupdf)
+# HTML  -> beautifulsoup4 (import name: bs4)
+# DOCX  -> python-docx (import name: docx)
+# XLSX  -> openpyxl
+pymupdf==1.28.2
+beautifulsoup4==4.15.0
+python-docx==1.2.0
+openpyxl==3.1.5
+
+# ---- Demonstration frontend ----
+streamlit==1.63.0

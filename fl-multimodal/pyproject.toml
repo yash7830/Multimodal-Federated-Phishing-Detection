@@ -1,0 +1,74 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "cic-trap4phish-mfl"
+version = "1.0.0"
+description = "CIC-Trap4Phish Multimodal Federated Learning"
+license = {text = "MIT"}
+requires-python = ">=3.11,<3.12"
+
+dependencies = [
+    "flwr[simulation]==1.35.0",
+    "torch==2.13.0",
+    "pandas==3.0.5",
+    "numpy==2.4.6",
+    "scikit-learn==1.9.0",
+    "shap==0.51.0",
+    "lime==0.2.0.1",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["cic_trap4phish_mfl"]
+
+[tool.flwr.app]
+publisher = "local"
+
+fab-include = [
+    "cic_trap4phish_mfl/__init__.py",
+    "cic_trap4phish_mfl/model.py",
+    "cic_trap4phish_mfl/data.py",
+    "cic_trap4phish_mfl/client_app.py",
+    "cic_trap4phish_mfl/server_app.py"
+]
+
+[tool.flwr.app.components]
+serverapp = "cic_trap4phish_mfl.server_app:app"
+clientapp = "cic_trap4phish_mfl.client_app:app"
+
+# Three SuperNodes = the three organizations in the MFL setup.
+# The strategy requires all three (min_train_nodes=3), so this must
+# stay at 3 or every round stalls waiting for a node that never joins.
+
+#######################################################################
+# CONFIGURATION MIGRATION NOTICE:
+#
+# What was previously called "federation config" for SuperLink
+# connections in pyproject.toml has been renamed and moved.
+#
+# These settings are now **SuperLink connection configuration**
+# and are defined in the Flower configuration file.
+#
+# The entries below are commented out intentionally and are kept
+# only as a migration reference.
+#
+# Docs: https://flower.ai/docs/framework/ref-flower-configuration.html
+#######################################################################
+
+# [tool.flwr.federations]
+# default = "local-simulation"
+
+# [tool.flwr.federations.local-simulation]
+# options.num-supernodes = 3
+
+[tool.flwr.app.config]
+num-server-rounds = 5
+local-epochs = 2
+batch-size = 64
+learning-rate = 0.001
+proximal-mu = 0.1
+algorithm = "fedavg"
+fraction-train = 1.0
+fraction-evaluate = 1.0
+measure-communication = true
