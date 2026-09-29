@@ -1,2 +1,12 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# Keep the dataset byte-exact on every platform. Without this, text=auto
+# rewrites line endings on checkout, so a clone no longer matches the
+# files the published results were measured on.
+dataset/** -text
+
+# Trained models and prediction dumps are binary or byte-sensitive.
+*.pt -text
+*.joblib -text
+*.png -text

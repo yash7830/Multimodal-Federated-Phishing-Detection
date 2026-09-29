@@ -1,12 +1,41 @@
-# CIC-Trap4Phish — final project dependencies
+# CIC-Trap4Phish - final project dependencies
 #
-# Python 3.11.x required (fl-multimodal/pyproject.toml pins >=3.11,<3.12).
+# =====================================================================
+#  PYTHON 3.11 IS REQUIRED. NOT 3.12, NOT 3.13, NOT 3.14.
+# =====================================================================
 #
-#   py -3.11 -m venv .venv
-#   .\.venv\Scripts\Activate.ps1        # Windows
-#   source .venv/bin/activate           # Linux / WSL / macOS
-#   python -m pip install --upgrade pip
-#   pip install -r requirements.txt
+#  Check FIRST:      python --version
+#
+#  If that does not say 3.11.x, do NOT run `python -m venv`.
+#  Create the environment with an explicit 3.11 interpreter instead:
+#
+#      Windows        py -3.11 -m venv .venv
+#                     .\.venv\Scripts\Activate.ps1
+#
+#      Linux / macOS  python3.11 -m venv .venv
+#                     source .venv/bin/activate
+#
+#  If you do not have Python 3.11, install it from python.org/downloads
+#  (Windows users: tick "py launcher" during setup).
+#
+#  Installing on any other Python version fails at `ray` with:
+#      ERROR: Could not find a version that satisfies the requirement
+#      ray==2.55.1 (from versions: 2.58.0)
+#  That message means your interpreter is not 3.11 - it does not mean
+#  a dependency is missing.
+#
+# =====================================================================
+#  INSTALL
+# =====================================================================
+#      python -m pip install --upgrade pip
+#      pip install -r requirements.txt
+#
+#  Then verify the install actually works:
+#      python docs/smoke_test.py
+#
+#  All ten checks must pass. If the dataset checks fail, your clone is
+#  missing the dataset/ folder - see the README.
+# =====================================================================
 #
 # Every version below was installed and verified together on
 # Windows 11 / Python 3.11.9 (CPU-only torch). The four final
