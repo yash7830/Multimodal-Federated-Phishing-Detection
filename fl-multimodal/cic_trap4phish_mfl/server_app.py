@@ -92,22 +92,26 @@ def parameter_block(name: str) -> str:
 #   payload_bytes   ArrayRecord.count_bytes() — the serialized record,
 #                   including per-tensor dtype/shape metadata and keys.
 #
-#   wire_bytes      len(ArrayRecord.deflate()) — the compressed form
-#                   Flower actually transmits.
+# Do NOT use len(ArrayRecord.deflate()) as a transmitted size. Despite the
+# name, deflate() returns the record's index of array identifiers (a list
+# of content hashes), not the compressed arrays:
 #
-# A naive `num_parameters x 4` estimate gives neither number: it omits
-# serialization overhead and ignores compression. Both measured columns
-# are reported so the gap is visible.
+#   >>> ArrayRecord(model.state_dict()).deflate()[:40]
+#   b'ArrayRecord 8bd56599df0aa04bfc76262929e25df5...'
+#
+# Its length is therefore unrelated to what crosses the wire, and an
+# earlier version of this file reported it as a "compressed" size. Only
+# count_bytes() is reported now.
+#
+# A naive `num_parameters x 4` estimate is also wrong: it omits the
+# serialization metadata, which is why the measurement exists at all.
 # ============================================================
 
 
-def record_sizes(arrays: ArrayRecord) -> tuple[int, int]:
-    """Measure one ArrayRecord: (serialized payload, compressed wire)."""
+def record_size(arrays: ArrayRecord) -> int:
+    """Measure one ArrayRecord: its serialized size in bytes."""
 
-    return (
-        int(arrays.count_bytes()),
-        int(len(arrays.deflate())),
-    )
+    return int(arrays.count_bytes())
 
 
 class CommunicationLedger:
@@ -131,7 +135,6 @@ class CommunicationLedger:
         direction: str,
         phase: str,
         payload_bytes: int,
-        wire_bytes: int,
     ) -> None:
         self.rows.append(
             {
@@ -141,7 +144,6 @@ class CommunicationLedger:
                 "Phase": phase,
                 "Direction": direction,
                 "Payload_Bytes": payload_bytes,
-                "Wire_Bytes": wire_bytes,
             }
         )
 
@@ -157,7 +159,6 @@ class CommunicationLedger:
             "Phase",
             "Direction",
             "Payload_Bytes",
-            "Wire_Bytes",
         ]
 
         with path.open("w", newline="", encoding="utf-8") as handle:
@@ -182,17 +183,13 @@ class CommunicationLedger:
                     "Client": row["Client"],
                     "Upload_Bytes": 0,
                     "Download_Bytes": 0,
-                    "Upload_Wire_Bytes": 0,
-                    "Download_Wire_Bytes": 0,
                 },
             )
 
             if row["Direction"] == "client_to_server":
                 bucket["Upload_Bytes"] += row["Payload_Bytes"]
-                bucket["Upload_Wire_Bytes"] += row["Wire_Bytes"]
             else:
                 bucket["Download_Bytes"] += row["Payload_Bytes"]
-                bucket["Download_Wire_Bytes"] += row["Wire_Bytes"]
 
         summary_fields = [
             "Model",
@@ -201,9 +198,6 @@ class CommunicationLedger:
             "Upload_Bytes",
             "Download_Bytes",
             "Total_Bytes",
-            "Upload_Wire_Bytes",
-            "Download_Wire_Bytes",
-            "Total_Wire_Bytes",
         ]
 
         with summary_path.open("w", newline="", encoding="utf-8") as handle:
@@ -215,14 +209,9 @@ class CommunicationLedger:
                 bucket["Total_Bytes"] = (
                     bucket["Upload_Bytes"] + bucket["Download_Bytes"]
                 )
-                bucket["Total_Wire_Bytes"] = (
-                    bucket["Upload_Wire_Bytes"]
-                    + bucket["Download_Wire_Bytes"]
-                )
                 writer.writerow(bucket)
 
         total = sum(r["Payload_Bytes"] for r in self.rows)
-        wire = sum(r["Wire_Bytes"] for r in self.rows)
 
         print()
         print("=" * 80)
@@ -230,7 +219,6 @@ class CommunicationLedger:
         print("=" * 80)
         print(f"Messages recorded    : {len(self.rows)}")
         print(f"Total payload bytes  : {total:,}")
-        print(f"Total wire bytes     : {wire:,}")
         print(f"Raw rows             : {path}")
         print(f"Per-round summary    : {summary_path}")
         print("=" * 80)
@@ -275,7 +263,7 @@ class MultimodalFedAvg(FedAvg):
 
         if self.ledger is not None:
 
-            payload, wire = record_sizes(arrays)
+            payload = record_size(arrays)
 
             for message in messages:
 
@@ -287,7 +275,6 @@ class MultimodalFedAvg(FedAvg):
                     direction="server_to_client",
                     phase="train",
                     payload_bytes=payload,
-                    wire_bytes=wire,
                 )
 
         return messages
@@ -311,7 +298,7 @@ class MultimodalFedAvg(FedAvg):
 
         if self.ledger is not None:
 
-            payload, wire = record_sizes(arrays)
+            payload = record_size(arrays)
 
             for message in messages:
 
@@ -323,7 +310,6 @@ class MultimodalFedAvg(FedAvg):
                     direction="server_to_client",
                     phase="evaluate",
                     payload_bytes=payload,
-                    wire_bytes=wire,
                 )
 
         return messages
@@ -350,9 +336,7 @@ class MultimodalFedAvg(FedAvg):
                 if "arrays" not in reply.content:
                     continue
 
-                payload, wire = record_sizes(
-                    reply.content["arrays"]
-                )
+                payload = record_size(reply.content["arrays"])
 
                 self.ledger.add(
                     server_round=server_round,
@@ -362,7 +346,6 @@ class MultimodalFedAvg(FedAvg):
                     direction="client_to_server",
                     phase="train",
                     payload_bytes=payload,
-                    wire_bytes=wire,
                 )
 
         return self._aggregate_train_impl(

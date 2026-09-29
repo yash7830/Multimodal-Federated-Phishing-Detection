@@ -20,12 +20,16 @@ Every figure here is measured from real Flower message payloads.
     Payload_Bytes   ArrayRecord.count_bytes() — the serialized record
                     including per-tensor dtype/shape metadata and keys.
 
-    Wire_Bytes      len(ArrayRecord.deflate()) — the compressed form
-                    actually transmitted.
-
 Nothing is derived from parameter counts. The report prints the naive
 `num_parameters x 4` estimate alongside the measured payload purely to
 show how far off that estimate is.
+
+An earlier version of this report also carried a "Wire_Bytes" column
+taken from len(ArrayRecord.deflate()). That was wrong: despite its name
+deflate() returns the record's index of array identifiers (a list of
+content hashes), not the compressed arrays, so its length says nothing
+about what is transmitted. The column has been removed; count_bytes()
+is the only measured size reported.
 
 If a run has not been executed, its rows are simply absent — no values
 are invented.
@@ -90,37 +94,23 @@ def build_table(raw: pd.DataFrame) -> pd.DataFrame:
     upload = (
         raw[raw.Direction == "client_to_server"]
         .groupby(["Model", "Round", "Client"], as_index=False)
-        .agg(
-            Upload_Bytes=("Payload_Bytes", "sum"),
-            Upload_Wire_Bytes=("Wire_Bytes", "sum"),
-        )
+        .agg(Upload_Bytes=("Payload_Bytes", "sum"))
     )
 
     download = (
         raw[raw.Direction == "server_to_client"]
         .groupby(["Model", "Round", "Client"], as_index=False)
-        .agg(
-            Download_Bytes=("Payload_Bytes", "sum"),
-            Download_Wire_Bytes=("Wire_Bytes", "sum"),
-        )
+        .agg(Download_Bytes=("Payload_Bytes", "sum"))
     )
 
     table = upload.merge(
         download, on=["Model", "Round", "Client"], how="outer"
     ).fillna(0)
 
-    for column in (
-        "Upload_Bytes",
-        "Download_Bytes",
-        "Upload_Wire_Bytes",
-        "Download_Wire_Bytes",
-    ):
+    for column in ("Upload_Bytes", "Download_Bytes"):
         table[column] = table[column].astype(int)
 
     table["Total_Bytes"] = table.Upload_Bytes + table.Download_Bytes
-    table["Total_Wire_Bytes"] = (
-        table.Upload_Wire_Bytes + table.Download_Wire_Bytes
-    )
 
     return table.sort_values(["Model", "Round", "Client"]).reset_index(drop=True)
 
@@ -295,7 +285,6 @@ def main() -> None:
         Upload_Bytes=("Upload_Bytes", "sum"),
         Download_Bytes=("Download_Bytes", "sum"),
         Total_Bytes=("Total_Bytes", "sum"),
-        Total_Wire_Bytes=("Total_Wire_Bytes", "sum"),
     )
 
     for _, row in summary.iterrows():
@@ -303,8 +292,7 @@ def main() -> None:
             f"  {row.Model:12s} "
             f"rounds={row.Rounds}  clients={row.Clients}  "
             f"up={row.Upload_Bytes:,}B  down={row.Download_Bytes:,}B  "
-            f"total={row.Total_Bytes:,}B  "
-            f"wire={row.Total_Wire_Bytes:,}B"
+            f"total={row.Total_Bytes:,}B"
         )
 
     # Show how wrong the parameter-count estimate would have been.
@@ -317,8 +305,8 @@ def main() -> None:
     print(f"  naive num_params x 4     : {estimate:,} B")
     print(f"  measured payload         : {per_message:,} B "
           f"({per_message / estimate:.2f}x the estimate)")
-    print(f"  measured wire (deflated) : {int(raw.Wire_Bytes.median()):,} B")
-    print("  The estimate captures neither serialization nor compression.")
+    print("  The estimate omits the serialization metadata that is")
+    print("  actually sent, which is why it was not used.")
 
     chart = make_chart(table)
 

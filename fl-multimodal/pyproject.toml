@@ -9,14 +9,23 @@ description = "CIC-Trap4Phish Multimodal Federated Learning"
 license = {text = "MIT"}
 requires-python = ">=3.11,<3.12"
 
+# These are the dependencies of the FEDERATED APP ONLY - the modules in
+# fab-include below. `flwr run` builds an isolated runtime environment
+# from this list, so anything listed here must actually install.
+#
+# shap and lime are deliberately NOT here. Only final_inference/ uses
+# them, and that package is not part of the FAB. Listing shap pulls in
+# numba, which fails to build from source in the isolated environment
+# and makes `flwr run` abort with exit code 608.
+#
+# Versions must match requirements.txt. (pandas 3.0.5 and numpy 2.4.6
+# were listed here previously and do not exist on PyPI.)
 dependencies = [
     "flwr[simulation]==1.35.0",
     "torch==2.13.0",
-    "pandas==3.0.5",
-    "numpy==2.4.6",
+    "pandas==2.3.3",
+    "numpy==2.2.6",
     "scikit-learn==1.9.0",
-    "shap==0.51.0",
-    "lime==0.2.0.1",
 ]
 
 [tool.hatch.build.targets.wheel]
