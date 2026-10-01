@@ -2,6 +2,7 @@
 Figure generation for the CIC-Trap4Phish paper.
 
     python make_figures.py seeds        Figure 7  - F1 over ten seeds per model
+    python make_figures.py centralized  Table 17/18 - centralized MLP, ten seeds
     python make_figures.py convergence  Figure 8  - test F1 after each round
     python make_figures.py sensitivity  Figure 9  - sensitivity to mu and to rounds
     python make_figures.py shap         Figure 11 - global SHAP importance per format
@@ -661,6 +662,178 @@ def plot_seeds(rows: list[dict]) -> None:
 
 
 # ==================================================================
+# Table 17 / Table 18 - centralized MLP
+# ==================================================================
+#
+# The paper (Section 6.2) defines it precisely:
+#
+#   "It uses exactly the encoders and classifier of Section 5 and trains
+#    them on the union of the clients' local training sets, 50,745 files,
+#    for ten epochs, the same number of passes over the data as five
+#    rounds of two local epochs."
+#
+# The 50,745 figure matters. The full training portion is 63,433 files,
+# but each client holds back 20% of its partition for validation, so the
+# federated models only ever see 50,745. Training the MLP on the larger
+# pool would hand it more data than the models it is meant to isolate,
+# and the gap would no longer be the cost of federation alone.
+#
+# One detail the paper leaves open: it says the optimizer is "new per
+# format", which in the client means a fresh Adam for each format each
+# round. Centrally there are no rounds, so we use a single Adam over all
+# parameters and interleave the four formats within every epoch. That
+# keeps the shared classifier exposed to all formats throughout, which
+# is the closest centralized analogue to what aggregation achieves.
+# ==================================================================
+
+MLP_EPOCHS = 10
+MLP_BATCH = 64
+MLP_LR = 0.001
+
+CENTRALIZED_JSON = FIGURES / "table17_centralized_mlp.json"
+
+
+def union_training_data():
+    """The union of the clients' local training sets, scaled."""
+
+    from sklearn.model_selection import train_test_split
+
+    from cic_trap4phish_mfl.data import CLIENT_MODALITIES, build_client_data
+
+    client_data = build_client_data()
+
+    parts: dict[str, tuple[list, list]] = {m: ([], []) for m in MODALITIES}
+
+    for client_id, modalities in CLIENT_MODALITIES.items():
+        for modality in modalities:
+
+            X, y = client_data[client_id][modality]
+
+            # Same 20% validation holdout the client applies.
+            X_train, _, y_train, _ = train_test_split(
+                X, y, test_size=0.20, random_state=42, stratify=y
+            )
+
+            parts[modality][0].append(X_train)
+            parts[modality][1].append(y_train)
+
+    out, total = {}, 0
+
+    for modality, (xs, ys) in parts.items():
+        X = np.concatenate(xs)
+        y = np.concatenate(ys)
+        out[modality] = (
+            scaler(modality).transform(X).astype(np.float32),
+            y.astype(np.float32),
+        )
+        total += len(y)
+
+    return out, total
+
+
+def train_centralized_mlp(seed: int):
+    """Train the MFL network centrally for MLP_EPOCHS passes."""
+
+    import random as _random
+
+    from torch import nn
+
+    _random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+
+    data, _ = union_training_data()
+
+    model = MultiModalMFLModel()
+    optimizer = torch.optim.Adam(model.parameters(), lr=MLP_LR)
+    criterion = nn.BCEWithLogitsLoss()
+
+    tensors = {
+        m: (torch.tensor(X), torch.tensor(y).view(-1, 1))
+        for m, (X, y) in data.items()
+    }
+
+    model.train()
+
+    for _ in range(MLP_EPOCHS):
+
+        # Build the full batch schedule for the epoch, then shuffle it so
+        # the formats interleave rather than arriving in blocks.
+        schedule = []
+        for modality, (X, y) in tensors.items():
+            order = torch.randperm(len(y))
+            for start in range(0, len(y), MLP_BATCH):
+                schedule.append((modality, order[start:start + MLP_BATCH]))
+
+        _random.shuffle(schedule)
+
+        for modality, index in schedule:
+            X, y = tensors[modality]
+            optimizer.zero_grad()
+            logits = model.forward_single(modality, X[index])
+            criterion(logits.view(-1, 1), y[index]).backward()
+            optimizer.step()
+
+    model.eval()
+    return model
+
+
+def table_centralized(resume: bool = True) -> None:
+    """Ten seeds of the centralized MLP, for Table 17 and Table 18."""
+
+    import statistics as st
+
+    print("Centralized MLP - ten seeds (Table 17 / Table 18)")
+
+    _, total = union_training_data()
+    print(f"  training files (union of client train sets): {total:,}")
+    if total != 50745:
+        print(f"  NOTE: paper states 50,745; this split gives {total:,}")
+
+    FIGURES.mkdir(parents=True, exist_ok=True)
+
+    rows = []
+    if resume and CENTRALIZED_JSON.exists():
+        rows = json.loads(CENTRALIZED_JSON.read_text(encoding="utf-8"))
+        print(f"  resuming: {len(rows)} of {len(SEEDS)} already complete")
+
+    done = {r["seed"] for r in rows}
+
+    for seed in SEEDS:
+        if seed in done:
+            continue
+
+        print(f"  seed {seed} ...", flush=True)
+
+        model = train_centralized_mlp(seed)
+        row = {"model": "Centralized MLP", "seed": seed, **score_model(model)}
+        rows.append(row)
+
+        CENTRALIZED_JSON.write_text(
+            json.dumps(rows, indent=2), encoding="utf-8"
+        )
+        print(f"    pooled F1={row['pooled_f1']:.4f} "
+              f"acc={row['pooled_accuracy']:.4f}")
+
+    f1 = [r["pooled_f1"] for r in rows]
+    acc = [r["pooled_accuracy"] for r in rows]
+    fpr = [r["pooled_fpr"] for r in rows]
+
+    print()
+    print("  TABLE 17 row")
+    print(f"    Centralized MLP  acc {st.mean(acc):.4f} +/- {st.stdev(acc):.4f}"
+          f"   F1 {st.mean(f1):.4f} +/- {st.stdev(f1):.4f}"
+          f"   FPR {st.mean(fpr):.4f} +/- {st.stdev(fpr):.4f}")
+
+    print()
+    print("  TABLE 18 row (mean per-format F1)")
+    per = {m: st.mean([r[m] for r in rows]) for m in MODALITIES}
+    print("    Centralized MLP  " + "  ".join(
+        f"{m} {per[m]:.4f}" for m in MODALITIES
+    ) + f"  Pooled {st.mean(f1):.4f}")
+
+
+# ==================================================================
 # Figure 8 - convergence over communication rounds
 # ==================================================================
 
@@ -914,7 +1087,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "figure",
-        choices=["seeds", "convergence", "sensitivity", "shap", "lime", "all"],
+        choices=["seeds", "centralized", "convergence", "sensitivity",
+                 "shap", "lime", "all"],
     )
     parser.add_argument(
         "--no-resume", action="store_true",
@@ -925,6 +1099,8 @@ def main() -> None:
 
     if args.figure in ("seeds", "all"):
         figure_seeds(resume=resume)
+    if args.figure in ("centralized", "all"):
+        table_centralized(resume=resume)
     if args.figure in ("convergence", "all"):
         figure_convergence(resume=resume)
     if args.figure in ("sensitivity", "all"):
