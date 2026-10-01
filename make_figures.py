@@ -3,6 +3,7 @@ Figure generation for the CIC-Trap4Phish paper.
 
     python make_figures.py seeds        Figure 7  - F1 over ten seeds per model
     python make_figures.py centralized  Table 17/18 - centralized MLP, ten seeds
+    python make_figures.py local        Table 18 - local-only models per client
     python make_figures.py convergence  Figure 8  - test F1 after each round
     python make_figures.py sensitivity  Figure 9  - sensitivity to mu and to rounds
     python make_figures.py shap         Figure 11 - global SHAP importance per format
@@ -731,8 +732,36 @@ def union_training_data():
     return out, total
 
 
-def train_centralized_mlp(seed: int):
-    """Train the MFL network centrally for MLP_EPOCHS passes."""
+def local_training_data(client_id: int):
+    """One client's own local training set, scaled. No other client's data."""
+
+    from sklearn.model_selection import train_test_split
+
+    from cic_trap4phish_mfl.data import CLIENT_MODALITIES, build_client_data
+
+    client_data = build_client_data()
+
+    out, total = {}, 0
+
+    for modality in CLIENT_MODALITIES[client_id]:
+
+        X, y = client_data[client_id][modality]
+
+        X_train, _, y_train, _ = train_test_split(
+            X, y, test_size=0.20, random_state=42, stratify=y
+        )
+
+        out[modality] = (
+            scaler(modality).transform(X_train).astype(np.float32),
+            y_train.astype(np.float32),
+        )
+        total += len(y_train)
+
+    return out, total
+
+
+def _fit(data: dict, seed: int):
+    """Train the MFL network on whatever formats `data` contains."""
 
     import random as _random
 
@@ -741,8 +770,6 @@ def train_centralized_mlp(seed: int):
     _random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
-
-    data, _ = union_training_data()
 
     model = MultiModalMFLModel()
     optimizer = torch.optim.Adam(model.parameters(), lr=MLP_LR)
@@ -776,6 +803,153 @@ def train_centralized_mlp(seed: int):
 
     model.eval()
     return model
+
+
+def train_centralized_mlp(seed: int):
+    """Centralized MLP: the union of every client's local training set."""
+
+    data, _ = union_training_data()
+    return _fit(data, seed)
+
+
+def score_subset(model, modalities) -> dict:
+    """
+    Score only the formats a model was actually trained on.
+
+    A local-only client has no data for the formats it does not hold, so
+    its encoders for those formats are untouched random weights. Scoring
+    them would report noise, not a result; the paper marks those cells
+    n/a. "Pooled" here therefore means pooled over the held formats only,
+    not over all 15,860 test files.
+    """
+
+    from sklearn.metrics import accuracy_score, confusion_matrix, f1_score
+
+    row, t, p = {}, [], []
+
+    for modality in MODALITIES:
+        if modality not in modalities:
+            row[modality] = None
+            continue
+
+        X, y = get_global_test_data(modality)
+        prob = predict_fn(model, modality)(X)
+        pred = (prob >= 0.5).astype(int)
+        row[modality] = float(f1_score(y, pred, zero_division=0))
+        t.append(y)
+        p.append(pred)
+
+    true, pred = np.concatenate(t), np.concatenate(p)
+    tn, fp, fn, tp = confusion_matrix(true, pred).ravel()
+
+    row["pooled_f1"] = float(f1_score(true, pred, zero_division=0))
+    row["pooled_accuracy"] = float(accuracy_score(true, pred))
+    row["pooled_fpr"] = float(fp / (fp + tn))
+    row["n_test"] = int(len(true))
+
+    return row
+
+
+LOCAL_JSON = FIGURES / "table18_local_only.json"
+
+
+def table_local_only(resume: bool = True) -> None:
+    """Each client trained alone on its own formats (Table 18)."""
+
+    import statistics as st
+
+    from cic_trap4phish_mfl.data import CLIENT_MODALITIES
+
+    print("Local-only models - ten seeds per client (Table 18)")
+
+    FIGURES.mkdir(parents=True, exist_ok=True)
+
+    rows = []
+    if resume and LOCAL_JSON.exists():
+        rows = json.loads(LOCAL_JSON.read_text(encoding="utf-8"))
+        print(f"  resuming: {len(rows)} runs already complete")
+
+    done = {(r["client"], r["seed"]) for r in rows}
+
+    for client_id in range(3):
+
+        modalities = CLIENT_MODALITIES[client_id]
+        data, total = local_training_data(client_id)
+
+        print(f"  Client {client_id + 1} ({', '.join(modalities)}) - "
+              f"{total:,} training files")
+
+        for seed in SEEDS:
+            if (client_id, seed) in done:
+                continue
+
+            model = _fit(data, seed)
+
+            row = {
+                "client": client_id,
+                "paper_client": client_id + 1,
+                "modalities": list(modalities),
+                "seed": seed,
+                "train_files": total,
+                **score_subset(model, modalities),
+            }
+            rows.append(row)
+
+            LOCAL_JSON.write_text(
+                json.dumps(rows, indent=2), encoding="utf-8"
+            )
+
+        got = [r for r in rows if r["client"] == client_id]
+        f1 = [r["pooled_f1"] for r in got]
+        print(f"    pooled F1 {st.mean(f1):.4f} +/- {st.stdev(f1):.4f} "
+              f"over {len(f1)} seeds")
+
+    # ---- Table 18 rows ----
+
+    print()
+    print("  TABLE 18 - Local-only rows (mean over ten seeds)")
+    print(f"    {'Model':<22} {'PDF':>8} {'HTML':>8} {'Word':>8} "
+          f"{'Excel':>8} {'Pooled':>8}")
+
+    for client_id in range(3):
+        got = [r for r in rows if r["client"] == client_id]
+        if not got:
+            continue
+
+        cells = []
+        for m in MODALITIES:
+            vals = [r[m] for r in got if r[m] is not None]
+            cells.append(f"{st.mean(vals):.4f}" if vals else "n/a")
+
+        pooled = st.mean([r["pooled_f1"] for r in got])
+
+        print(f"    {'Local-only, Client ' + str(client_id + 1):<22} "
+              + " ".join(f"{c:>8}" for c in cells)
+              + f" {pooled:>8.4f}")
+
+    # ---- does joining the federation help each client? ----
+
+    print()
+    print("  Does a client gain by joining? (FedProx vs local-only, per format)")
+
+    fedprox = MultiModalMFLModel()
+    fedprox.load_state_dict(
+        torch.load(FEDPROX, map_location="cpu", weights_only=True)
+    )
+    fedprox.eval()
+    fed_scores = score_model(fedprox)
+
+    for client_id in range(3):
+        got = [r for r in rows if r["client"] == client_id]
+        if not got:
+            continue
+        for m in CLIENT_MODALITIES[client_id]:
+            local = st.mean([r[m] for r in got if r[m] is not None])
+            delta = fed_scores[m] - local
+            verdict = "federation better" if delta > 0 else "local better"
+            print(f"    Client {client_id + 1} {m:<6} local {local:.4f}  "
+                  f"FedProx {fed_scores[m]:.4f}  "
+                  f"diff {delta:+.4f}  {verdict}")
 
 
 def table_centralized(resume: bool = True) -> None:
@@ -1087,7 +1261,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "figure",
-        choices=["seeds", "centralized", "convergence", "sensitivity",
+        choices=["seeds", "centralized", "local", "convergence", "sensitivity",
                  "shap", "lime", "all"],
     )
     parser.add_argument(
@@ -1101,6 +1275,8 @@ def main() -> None:
         figure_seeds(resume=resume)
     if args.figure in ("centralized", "all"):
         table_centralized(resume=resume)
+    if args.figure in ("local", "all"):
+        table_local_only(resume=resume)
     if args.figure in ("convergence", "all"):
         figure_convergence(resume=resume)
     if args.figure in ("sensitivity", "all"):

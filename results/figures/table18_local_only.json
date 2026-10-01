@@ -1,0 +1,542 @@
+[
+  {
+    "client": 0,
+    "paper_client": 1,
+    "modalities": [
+      "PDF",
+      "HTML"
+    ],
+    "seed": 0,
+    "train_files": 12574,
+    "PDF": 0.9686304514154552,
+    "HTML": 0.849478390461997,
+    "Word": null,
+    "Excel": null,
+    "pooled_f1": 0.9082672706681767,
+    "pooled_accuracy": 0.9072519083969466,
+    "pooled_fpr": 0.08756476683937824,
+    "n_test": 7860
+  },
+  {
+    "client": 0,
+    "paper_client": 1,
+    "modalities": [
+      "PDF",
+      "HTML"
+    ],
+    "seed": 1,
+    "train_files": 12574,
+    "PDF": 0.969187675070028,
+    "HTML": 0.8532675709001233,
+    "Word": null,
+    "Excel": null,
+    "pooled_f1": 0.91029817088449,
+    "pooled_accuracy": 0.9089058524173028,
+    "pooled_fpr": 0.09041450777202073,
+    "n_test": 7860
+  },
+  {
+    "client": 0,
+    "paper_client": 1,
+    "modalities": [
+      "PDF",
+      "HTML"
+    ],
+    "seed": 2,
+    "train_files": 12574,
+    "PDF": 0.9693721286370597,
+    "HTML": 0.8573543928923988,
+    "Word": null,
+    "Excel": null,
+    "pooled_f1": 0.9124215809284818,
+    "pooled_accuracy": 0.9111959287531807,
+    "pooled_fpr": 0.08652849740932643,
+    "n_test": 7860
+  },
+  {
+    "client": 0,
+    "paper_client": 1,
+    "modalities": [
+      "PDF",
+      "HTML"
+    ],
+    "seed": 3,
+    "train_files": 12574,
+    "PDF": 0.9733975171015962,
+    "HTML": 0.8431125661042559,
+    "Word": null,
+    "Excel": null,
+    "pooled_f1": 0.908057590300581,
+    "pooled_accuracy": 0.9073791348600508,
+    "pooled_fpr": 0.08367875647668394,
+    "n_test": 7860
+  },
+  {
+    "client": 0,
+    "paper_client": 1,
+    "modalities": [
+      "PDF",
+      "HTML"
+    ],
+    "seed": 4,
+    "train_files": 12574,
+    "PDF": 0.9723700887198986,
+    "HTML": 0.8533333333333334,
+    "Word": null,
+    "Excel": null,
+    "pooled_f1": 0.9120700437773609,
+    "pooled_accuracy": 0.910559796437659,
+    "pooled_fpr": 0.09041450777202073,
+    "n_test": 7860
+  },
+  {
+    "client": 0,
+    "paper_client": 1,
+    "modalities": [
+      "PDF",
+      "HTML"
+    ],
+    "seed": 5,
+    "train_files": 12574,
+    "PDF": 0.9745934959349594,
+    "HTML": 0.8455490743089018,
+    "Word": null,
+    "Excel": null,
+    "pooled_f1": 0.910013961162584,
+    "pooled_accuracy": 0.9097964376590331,
+    "pooled_fpr": 0.07616580310880829,
+    "n_test": 7860
+  },
+  {
+    "client": 0,
+    "paper_client": 1,
+    "modalities": [
+      "PDF",
+      "HTML"
+    ],
+    "seed": 6,
+    "train_files": 12574,
+    "PDF": 0.9739042310615658,
+    "HTML": 0.8547838756677999,
+    "Word": null,
+    "Excel": null,
+    "pooled_f1": 0.9130812151270924,
+    "pooled_accuracy": 0.9108142493638677,
+    "pooled_fpr": 0.09922279792746114,
+    "n_test": 7860
+  },
+  {
+    "client": 0,
+    "paper_client": 1,
+    "modalities": [
+      "PDF",
+      "HTML"
+    ],
+    "seed": 7,
+    "train_files": 12574,
+    "PDF": 0.9741772151898734,
+    "HTML": 0.8468106479156203,
+    "Word": null,
+    "Excel": null,
+    "pooled_f1": 0.9102370146243066,
+    "pooled_accuracy": 0.9094147582697201,
+    "pooled_fpr": 0.08341968911917098,
+    "n_test": 7860
+  },
+  {
+    "client": 0,
+    "paper_client": 1,
+    "modalities": [
+      "PDF",
+      "HTML"
+    ],
+    "seed": 8,
+    "train_files": 12574,
+    "PDF": 0.9771457592686643,
+    "HTML": 0.8467153284671532,
+    "Word": null,
+    "Excel": null,
+    "pooled_f1": 0.9116420174440653,
+    "pooled_accuracy": 0.9110687022900763,
+    "pooled_fpr": 0.07901554404145078,
+    "n_test": 7860
+  },
+  {
+    "client": 0,
+    "paper_client": 1,
+    "modalities": [
+      "PDF",
+      "HTML"
+    ],
+    "seed": 9,
+    "train_files": 12574,
+    "PDF": 0.9712411705348133,
+    "HTML": 0.8544257498171178,
+    "Word": null,
+    "Excel": null,
+    "pooled_f1": 0.9118412895226287,
+    "pooled_accuracy": 0.9095419847328244,
+    "pooled_fpr": 0.10051813471502591,
+    "n_test": 7860
+  },
+  {
+    "client": 1,
+    "paper_client": 2,
+    "modalities": [
+      "HTML",
+      "Word"
+    ],
+    "seed": 0,
+    "train_files": 19198,
+    "PDF": null,
+    "HTML": 0.8460203322588644,
+    "Word": 1.0,
+    "Excel": null,
+    "pooled_f1": 0.9226938877131832,
+    "pooled_accuracy": 0.922375,
+    "pooled_fpr": 0.08175,
+    "n_test": 8000
+  },
+  {
+    "client": 1,
+    "paper_client": 2,
+    "modalities": [
+      "HTML",
+      "Word"
+    ],
+    "seed": 1,
+    "train_files": 19198,
+    "PDF": null,
+    "HTML": 0.8527561036999748,
+    "Word": 1.0,
+    "Excel": null,
+    "pooled_f1": 0.9266273673648564,
+    "pooled_accuracy": 0.926875,
+    "pooled_fpr": 0.06975,
+    "n_test": 8000
+  },
+  {
+    "client": 1,
+    "paper_client": 2,
+    "modalities": [
+      "HTML",
+      "Word"
+    ],
+    "seed": 2,
+    "train_files": 19198,
+    "PDF": null,
+    "HTML": 0.8567215532071762,
+    "Word": 1.0,
+    "Excel": null,
+    "pooled_f1": 0.927748172016359,
+    "pooled_accuracy": 0.927125,
+    "pooled_fpr": 0.0815,
+    "n_test": 8000
+  },
+  {
+    "client": 1,
+    "paper_client": 2,
+    "modalities": [
+      "HTML",
+      "Word"
+    ],
+    "seed": 3,
+    "train_files": 19198,
+    "PDF": null,
+    "HTML": 0.8518977921111387,
+    "Word": 1.0,
+    "Excel": null,
+    "pooled_f1": 0.9256630556593202,
+    "pooled_accuracy": 0.925375,
+    "pooled_fpr": 0.0785,
+    "n_test": 8000
+  },
+  {
+    "client": 1,
+    "paper_client": 2,
+    "modalities": [
+      "HTML",
+      "Word"
+    ],
+    "seed": 4,
+    "train_files": 19198,
+    "PDF": null,
+    "HTML": 0.8486045937268462,
+    "Word": 1.0,
+    "Excel": null,
+    "pooled_f1": 0.9238414709901851,
+    "pooled_accuracy": 0.923375,
+    "pooled_fpr": 0.08275,
+    "n_test": 8000
+  },
+  {
+    "client": 1,
+    "paper_client": 2,
+    "modalities": [
+      "HTML",
+      "Word"
+    ],
+    "seed": 5,
+    "train_files": 19198,
+    "PDF": null,
+    "HTML": 0.8529197964623213,
+    "Word": 1.0,
+    "Excel": null,
+    "pooled_f1": 0.9253106927525532,
+    "pooled_accuracy": 0.924125,
+    "pooled_fpr": 0.09175,
+    "n_test": 8000
+  },
+  {
+    "client": 1,
+    "paper_client": 2,
+    "modalities": [
+      "HTML",
+      "Word"
+    ],
+    "seed": 6,
+    "train_files": 19198,
+    "PDF": null,
+    "HTML": 0.8547430830039525,
+    "Word": 1.0,
+    "Excel": null,
+    "pooled_f1": 0.9269383697813122,
+    "pooled_accuracy": 0.9265,
+    "pooled_fpr": 0.0795,
+    "n_test": 8000
+  },
+  {
+    "client": 1,
+    "paper_client": 2,
+    "modalities": [
+      "HTML",
+      "Word"
+    ],
+    "seed": 7,
+    "train_files": 19198,
+    "PDF": null,
+    "HTML": 0.8449334698055271,
+    "Word": 1.0,
+    "Excel": null,
+    "pooled_f1": 0.9233687405159332,
+    "pooled_accuracy": 0.92425,
+    "pooled_fpr": 0.06425,
+    "n_test": 8000
+  },
+  {
+    "client": 1,
+    "paper_client": 2,
+    "modalities": [
+      "HTML",
+      "Word"
+    ],
+    "seed": 8,
+    "train_files": 19198,
+    "PDF": null,
+    "HTML": 0.8545543584720862,
+    "Word": 1.0,
+    "Excel": null,
+    "pooled_f1": 0.9265215239980208,
+    "pooled_accuracy": 0.92575,
+    "pooled_fpr": 0.08475,
+    "n_test": 8000
+  },
+  {
+    "client": 1,
+    "paper_client": 2,
+    "modalities": [
+      "HTML",
+      "Word"
+    ],
+    "seed": 9,
+    "train_files": 19198,
+    "PDF": null,
+    "HTML": 0.856791943011545,
+    "Word": 1.0,
+    "Excel": null,
+    "pooled_f1": 0.9277660760748359,
+    "pooled_accuracy": 0.927125,
+    "pooled_fpr": 0.08175,
+    "n_test": 8000
+  },
+  {
+    "client": 2,
+    "paper_client": 3,
+    "modalities": [
+      "PDF",
+      "Excel"
+    ],
+    "seed": 0,
+    "train_files": 18973,
+    "PDF": 0.9755725190839695,
+    "HTML": null,
+    "Word": null,
+    "Excel": 0.9984977466199298,
+    "pooled_f1": 0.9871277132761231,
+    "pooled_accuracy": 0.9870229007633587,
+    "pooled_fpr": 0.003367875647668394,
+    "n_test": 7860
+  },
+  {
+    "client": 2,
+    "paper_client": 3,
+    "modalities": [
+      "PDF",
+      "Excel"
+    ],
+    "seed": 1,
+    "train_files": 18973,
+    "PDF": 0.9698825931597754,
+    "HTML": null,
+    "Word": null,
+    "Excel": 0.9982486865148862,
+    "pooled_f1": 0.9842072015161086,
+    "pooled_accuracy": 0.9840966921119593,
+    "pooled_fpr": 0.0051813471502590676,
+    "n_test": 7860
+  },
+  {
+    "client": 2,
+    "paper_client": 3,
+    "modalities": [
+      "PDF",
+      "Excel"
+    ],
+    "seed": 2,
+    "train_files": 18973,
+    "PDF": 0.9703020993343574,
+    "HTML": null,
+    "Word": null,
+    "Excel": 0.9992498124531133,
+    "pooled_f1": 0.9849462365591398,
+    "pooled_accuracy": 0.9848600508905853,
+    "pooled_fpr": 0.0031088082901554403,
+    "n_test": 7860
+  },
+  {
+    "client": 2,
+    "paper_client": 3,
+    "modalities": [
+      "PDF",
+      "Excel"
+    ],
+    "seed": 3,
+    "train_files": 18973,
+    "PDF": 0.9746063991874048,
+    "HTML": null,
+    "Word": null,
+    "Excel": 0.9982478097622027,
+    "pooled_f1": 0.9865120383209378,
+    "pooled_accuracy": 0.9863867684478371,
+    "pooled_fpr": 0.0051813471502590676,
+    "n_test": 7860
+  },
+  {
+    "client": 2,
+    "paper_client": 3,
+    "modalities": [
+      "PDF",
+      "Excel"
+    ],
+    "seed": 4,
+    "train_files": 18973,
+    "PDF": 0.974841168996188,
+    "HTML": null,
+    "Word": null,
+    "Excel": 0.9984984984984985,
+    "pooled_f1": 0.9867608120035305,
+    "pooled_accuracy": 0.9866412213740458,
+    "pooled_fpr": 0.00466321243523316,
+    "n_test": 7860
+  },
+  {
+    "client": 2,
+    "paper_client": 3,
+    "modalities": [
+      "PDF",
+      "Excel"
+    ],
+    "seed": 5,
+    "train_files": 18973,
+    "PDF": 0.9765425803161653,
+    "HTML": null,
+    "Word": null,
+    "Excel": 0.9984984984984985,
+    "pooled_f1": 0.9876231371558475,
+    "pooled_accuracy": 0.9875318066157761,
+    "pooled_fpr": 0.002072538860103627,
+    "n_test": 7860
+  },
+  {
+    "client": 2,
+    "paper_client": 3,
+    "modalities": [
+      "PDF",
+      "Excel"
+    ],
+    "seed": 6,
+    "train_files": 18973,
+    "PDF": 0.9766141331977631,
+    "HTML": null,
+    "Word": null,
+    "Excel": 0.9979969954932398,
+    "pooled_f1": 0.9873864783047427,
+    "pooled_accuracy": 0.9872773536895675,
+    "pooled_fpr": 0.003626943005181347,
+    "n_test": 7860
+  },
+  {
+    "client": 2,
+    "paper_client": 3,
+    "modalities": [
+      "PDF",
+      "Excel"
+    ],
+    "seed": 7,
+    "train_files": 18973,
+    "PDF": 0.9744627054361568,
+    "HTML": null,
+    "Word": null,
+    "Excel": 0.9972465581977472,
+    "pooled_f1": 0.9859119496855346,
+    "pooled_accuracy": 0.9857506361323155,
+    "pooled_fpr": 0.008031088082901554,
+    "n_test": 7860
+  },
+  {
+    "client": 2,
+    "paper_client": 3,
+    "modalities": [
+      "PDF",
+      "Excel"
+    ],
+    "seed": 8,
+    "train_files": 18973,
+    "PDF": 0.9775853285787061,
+    "HTML": null,
+    "Word": null,
+    "Excel": 0.9977494373593399,
+    "pooled_f1": 0.9877602523659306,
+    "pooled_accuracy": 0.9876590330788804,
+    "pooled_fpr": 0.002849740932642487,
+    "n_test": 7860
+  },
+  {
+    "client": 2,
+    "paper_client": 3,
+    "modalities": [
+      "PDF",
+      "Excel"
+    ],
+    "seed": 9,
+    "train_files": 18973,
+    "PDF": 0.9756715661429296,
+    "HTML": null,
+    "Word": null,
+    "Excel": 0.9997499374843711,
+    "pooled_f1": 0.9877910635619886,
+    "pooled_accuracy": 0.9876590330788804,
+    "pooled_fpr": 0.005440414507772021,
+    "n_test": 7860
+  }
+]
