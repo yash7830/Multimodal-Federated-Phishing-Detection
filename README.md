@@ -1,14 +1,15 @@
 # Multimodal Federated Detection of Malicious Attachments
 
 MTech Cybersecurity research project. Detects malicious **PDF, HTML, Word, and Excel**
-attachments using two centralized ML baselines and two multimodal federated models, then
+attachments using centralized ML baselines and two multimodal federated models, then
 deploys the federated model for direct-file inference with SHAP and LIME explanations.
 
 ---
 
 ## 1. Project overview
 
-Four final experiments, no others:
+Six models are compared. The first four are the headline experiments; the last two exist
+to decompose *why* the gaps between them appear.
 
 | # | Model | Role |
 |---|---|---|
@@ -16,12 +17,15 @@ Four final experiments, no others:
 | 2 | **XGBoost** | centralized ML baseline |
 | 3 | **MFL FedAvg** | federated baseline |
 | 4 | **MFL FedProx** | proposed model (deployed for inference) |
+| 5 | Centralized MLP | same network, no federation — isolates the cost of federating |
+| 6 | Local-only (×3) | one client alone, no collaboration — isolates the gain from joining |
 
-All four are trained and evaluated on the released CIC-Trap4Phish feature tables and
-scored on **byte-identical test sets** of 15,860 samples, so the comparison is
+All are scored on **byte-identical test sets** of 15,860 files, so the comparison is
 like-for-like.
 
-
+> **Read §12 before citing the FedAvg vs FedProx comparison.** Over ten seeds, FedAvg is
+> significantly *more* accurate than FedProx, and there is no evidence FedProx is more
+> stable. A single run favours either method by chance.
 
 ## 2. Architecture
 
@@ -46,11 +50,11 @@ NORMAL / MALICIOUS
 
 Federated training uses the CSV feature tables, not raw files:
 
-| Client | Modalities held |
-|---|---|
-| 0 | PDF + HTML |
-| 1 | HTML + Word |
-| 2 | PDF + Excel |
+| Client | Modalities held | Local training files |
+|---|---|---:|
+| 0 (paper Client 1) | PDF + HTML | 12,574 |
+| 1 (paper Client 2) | HTML + Word | 19,198 |
+| 2 (paper Client 3) | PDF + Excel | 18,973 |
 
 Each modality has its own encoder (`10→32` for PDF/Word/Excel, `13→32` for HTML). Only
 clients owning a modality update that encoder; the shared classifier is aggregated from
@@ -59,6 +63,10 @@ all three. Aggregation is **modality-aware block-wise weighted averaging**
 
 - **MFL FedAvg** — proximal term µ = 0
 - **MFL FedProx** — proximal term µ = 0.1, applied client-side; identical server aggregation
+
+The union of the three clients' local training sets is **50,745 files**, fewer than the
+63,433-file training portion, because each client holds back 20% for validation. Any
+baseline meant to isolate the cost of federation must use the same 50,745.
 
 ## 3. Dataset modalities
 
@@ -159,10 +167,31 @@ python evaluate_mfl_fedprox.py
 - Model: `results/mfl_fedprox/mfl_fedprox_global_model.pt` — **used by final inference**
 - Metrics: `results/mfl_fedprox/mfl_fedprox_test_results.csv`
 
-## 9. Training
+## 9. Reproducible runs and per-round logging
+
+Two run-config keys control reproducibility. Both default to the original behaviour.
+
+| Key | Default | Effect |
+|---|---|---|
+| `seed` | `-1` | Seeds PyTorch, NumPy and `random` in server and clients. `-1` leaves them unseeded. |
+| `log-per-round` | `false` | Scores the full test set after every round, writing `results/figures/convergence_<algorithm>.json`. |
 
 ```bash
-# Centralized baselines — both models, all four modalities 
+flwr run . --run-config "algorithm='fedprox' proximal-mu=0.1 seed=3 log-per-round=true"
+```
+
+Seeding matters. `SEED = 42` in `data.py` fixes only the **data split and client
+partition** — it never controlled weight initialization, dropout masks or mini-batch
+order. Those were unseeded, which is why two otherwise identical runs produced pooled
+accuracies of 0.8711 and 0.9560. With `seed` set, a run is bit-reproducible.
+
+The seed is applied **once per client process**, not once per round, so the RNG stream
+advances across rounds exactly as it does unseeded.
+
+## 10. Training
+
+```bash
+# Centralized baselines — both models, all four modalities
 python src/baselines/train_baselines.py
 
 # Federated — from fl-multimodal/
@@ -176,28 +205,29 @@ learning rate 0.001, 3 SuperNodes.
 
 > `flwr run` **overwrites** `results/mfl_*/`. The checkpoints there are the documented
 > ones. Back them up before retraining, or your documented results are gone.
+> `make_figures.py` does this automatically and restores them after every run.
 
-## 10. Evaluation
+## 11. Evaluation
 
 ```bash
 python src/evaluation/compare_models.py
 ```
 
 Reads the baselines' saved metrics, re-runs both MFL checkpoints in inference mode, and
-writes:
+writes `results/comparison/model_comparison.csv`, the per-modality table, and all
+comparison graphs and confusion matrices.
 
-- `results/comparison/model_comparison.csv` — the four-model pooled table
-- `results/comparison/model_comparison_per_modality.csv`
-- all comparison graphs and confusion matrices
+### Single-run pooled results (Table 13)
 
-### Final results — pooled over 15,860 test samples
+F1 carries a 95% bootstrap confidence interval over test files, 1,000 resamples.
 
-| Model | Accuracy | Precision | Recall | F1 | ROC-AUC |
-|---|---:|---:|---:|---:|---:|
-| Random Forest | **0.9835** | **0.9862** | 0.9810 | **0.9836** | **0.9984** |
-| XGBoost | 0.9818 | 0.9826 | 0.9813 | 0.9819 | 0.9982 |
-| MFL FedAvg | 0.8711 | 0.8718 | 0.8728 | 0.8723 | 0.9308 |
-| MFL FedProx | 0.9435 | 0.9378 | **0.9511** | 0.9444 | 0.9874 |
+| Model | Accuracy | Precision | Recall | F1 [95% CI] | ROC-AUC | FPR | FP | FN |
+|---|---:|---:|---:|---|---:|---:|---:|---:|
+| Random Forest | **0.9835** | **0.9862** | 0.9810 | **0.9836** [0.9816, 0.9855] | **0.9984** | **1.40%** | **110** | 152 |
+| XGBoost | 0.9818 | 0.9826 | 0.9812 | 0.9819 [0.9798, 0.9838] | 0.9982 | 1.77% | 139 | **150** |
+| Centralized MLP | 0.9596 | 0.9638 | 0.9559 | 0.9598 [0.9567, 0.9631] | 0.9940 | 3.65% | 287 | 353 |
+| MFL FedAvg | 0.8711 | 0.8718 | 0.8728 | 0.8723 [0.8667, 0.8777] | 0.9308 | 13.07% | 1,027 | 1,018 |
+| MFL FedProx | 0.9435 | 0.9378 | **0.9511** | 0.9444 [0.9409, 0.9482] | 0.9874 | 6.42% | 505 | 391 |
 
 Read this honestly: **the centralized baselines win.** Random Forest beats the proposed
 federated model by about 4 accuracy points. That is the expected cost of federation — the
@@ -205,51 +235,197 @@ baselines see every training row, the federated clients never share raw data. Th
 contribution is privacy-preserving training at a measured accuracy cost, not a win over
 centralized ML.
 
-## 11. Communication overhead
+### Paired comparisons (Table 14)
+
+McNemar's exact test on the 15,860 test files. `n_A` is files only model A gets right.
+
+| Model A | Model B | n_A | n_B | p |
+|---|---|---:|---:|---|
+| Random Forest | XGBoost | 79 | 52 | 0.023 |
+| Random Forest | Centralized MLP | 440 | 62 | 3.1×10⁻⁷¹ |
+| Random Forest | MFL FedProx | 691 | 57 | < 10⁻¹⁰⁰ |
+| XGBoost | MFL FedProx | 676 | 69 | < 10⁻¹⁰⁰ |
+| Centralized MLP | MFL FedProx | 396 | 140 | 2.6×10⁻²⁹ |
+| Centralized MLP | MFL FedAvg | 1,528 | 123 | < 10⁻¹⁰⁰ |
+| MFL FedProx | MFL FedAvg | 1,394 | 245 | < 10⁻¹⁰⁰ |
+
+Every step is significant, and the ordering is strict:
+Random Forest > Centralized MLP > MFL FedProx > MFL FedAvg.
+
+## 12. Repeated runs over ten seeds (Table 17)
+
+Each neural model trained with seeds 0–9. The data split stays at seed 42 throughout, so
+the test sets are identical in every run.
+
+| Model | Accuracy | F1 | FPR |
+|---|---|---|---|
+| MFL FedAvg | **0.9546 ± 0.0010** | **0.9549 ± 0.0011** | 0.0450 ± 0.0039 |
+| MFL FedProx | 0.9447 ± 0.0047 | 0.9454 ± 0.0047 | 0.0585 ± 0.0048 |
+| Centralized MLP | 0.9599 ± 0.0010 | 0.9601 ± 0.0011 | **0.0378 ± 0.0038** |
+
+| Test | Result |
+|---|---|
+| Paired *t* (F1, FedProx vs FedAvg) | p = 0.00018 |
+| Wilcoxon signed-rank (F1) | p = 0.00195 |
+| Brown–Forsythe (variance of F1) | p = 0.120 |
+
+**FedAvg is significantly more accurate than FedProx.** It wins on all ten seeds; its
+worst run (0.9527) beats FedProx's best (0.9495).
+
+**There is no evidence FedProx is more stable.** Its standard deviation is 4.3× larger,
+though Brown–Forsythe does not reach significance with n = 10.
+
+**The catastrophic Word failure did not recur.** Word F1 = 1.0000 on all ten FedAvg
+seeds. The released run's 0.8236 was a rare event — roughly one observation in twelve.
+Ten seeds cannot estimate the frequency of something that rare, so the data supports
+"it was observed", not "FedProx prevents it".
+
+## 13. Decomposing the cost of federation (Table 18)
+
+| Model | PDF | HTML | Word | Excel | Pooled |
+|---|---:|---:|---:|---:|---:|
+| Random Forest | 0.9975 | 0.9369 | 1.0000 | 0.9995 | 0.9836 |
+| Centralized MLP | 0.9791 | 0.8628 | 1.0000 | 0.9989 | 0.9601 |
+| Local-only, Client 1 | 0.9724 | 0.8505 | n/a | n/a | 0.9108 |
+| Local-only, Client 2 | n/a | 0.8520 | 1.0000 | n/a | 0.9256 |
+| Local-only, Client 3 | 0.9746 | n/a | n/a | 0.9984 | 0.9866 |
+| MFL FedProx | 0.9657 | 0.8257 | 0.9998 | 0.9928 | 0.9444 |
+
+Local-only rows are means over ten seeds; "Pooled" there covers only the formats that
+client holds, since its other encoders are untrained.
+
+**Where the gap comes from.** On pooled F1, Random Forest → Centralized MLP is 0.0235
+(model family) and Centralized MLP → MFL FedProx is 0.0157 (federation). So roughly 60%
+of the gap is the network and 40% is federating.
+
+At file level the split is sharper. Of the 691 files Random Forest gets right and
+FedProx gets wrong, **440 are already lost by the centralized MLP** — before any
+federation — and 83% of those (363) are HTML.
+
+**HTML is mostly an architecture problem, not a federation problem.** A better encoder
+would buy more than tuning µ.
+
+**No client gains accuracy by joining.** Against ten-seed federated means, every client
+scores at least as well alone on its own formats:
+
+| | Local-only | MFL FedAvg | MFL FedProx |
+|---|---:|---:|---:|
+| Client 1 PDF | 0.9724 | 0.9731 (+0.0007) | 0.9606 (−0.0118) |
+| Client 1 HTML | 0.8505 | 0.8494 (−0.0011) | 0.8326 (−0.0179) |
+| Client 2 HTML | 0.8520 | 0.8494 (−0.0026) | 0.8326 (−0.0194) |
+| Client 2 Word | 1.0000 | 1.0000 (0.0000) | 0.9998 (−0.0002) |
+| Client 3 PDF | 0.9746 | 0.9731 (−0.0015) | 0.9606 (−0.0140) |
+| Client 3 Excel | 0.9984 | 0.9986 (+0.0002) | 0.9931 (−0.0053) |
+
+The federation's value here is **coverage, not accuracy**: Client 2 gains the ability to
+score PDF and Excel at all, which it otherwise cannot do.
+
+## 14. Sensitivity to µ and training length (Figure 9)
+
+16 runs: µ ∈ {0.001, 0.01, 0.1, 1.0} × {5, 10, 20, 30} rounds.
+
+| Configuration | Pooled | HTML | Word | Excel |
+|---|---:|---:|---:|---:|
+| Released (µ=0.1, 5 rounds) | 0.9480 | 0.8400 | 0.9998 | 0.9925 |
+| **Best (µ=0.001, 30 rounds)** | **0.9667** | **0.8787** | **1.0000** | **1.0000** |
+
+- Smaller µ with more rounds improves HTML by 3.9 points **without** bringing back the
+  Word or Excel failures — so that trade-off is a tuning matter, not a limit of the method.
+- F1 rises with rounds at every µ: five rounds stops training before convergence.
+- µ = 1.0 is clearly harmful (pooled 0.9016 at five rounds).
+- µ = 0.001 and µ = 0.01 are within run-to-run noise of each other. Single run per cell,
+  so small differences between adjacent µ values are not meaningful.
+
+## 15. Paper figures and tables
+
+```bash
+python make_figures.py seeds        # Figure 7  — F1 over ten seeds per model
+python make_figures.py convergence  # Figure 8  — test F1 after each round
+python make_figures.py sensitivity  # Figure 9  — sensitivity to µ and rounds
+python make_figures.py shap         # Figure 11 — global SHAP importance per format
+python make_figures.py lime         # Figure 12 — local explanations for two files
+python make_figures.py centralized  # Tables 17/18 — centralized MLP, ten seeds
+python make_figures.py local        # Table 18 — local-only models per client
+python make_figures.py tables       # Tables 13/14 — pooled results and McNemar
+```
+
+| Command | Cost | Produces |
+|---|---|---|
+| `shap`, `lime` | ~1 min each | Read the released checkpoint; train nothing |
+| `tables` | ~2 min | One MLP training plus bootstrap resampling |
+| `centralized`, `local` | ~10–30 min | 10 and 30 local trainings |
+| `convergence` | ~40 min | 2 × 30-round federated runs |
+| `seeds` | ~1.5 h | 20 federated runs |
+| `sensitivity` | ~2.5 h | 16 federated runs |
+
+Every training command checkpoints after each run and **resumes where it left off**, so
+an interrupted sweep costs only the run in flight. All of them back up the released
+checkpoints before training and restore them afterwards.
+
+| Figure | Shows |
+|---|---|
+| 7 | Pooled F1 distribution over ten seeds, and per-format mean ± sd |
+| 8 | Test F1 after each of 30 rounds, pooled and per format |
+| 9 | Pooled and HTML F1 across the µ × rounds grid |
+| 11 | Mean \|SHAP\| per feature per format, coloured by direction |
+| 12 | SHAP and LIME for the most confident malicious PDF and the worst benign-HTML false positive |
+
+**What Figure 8 shows:** both models converge by round ~5 and gain little to round 30.
+FedAvg sits above FedProx on PDF and HTML throughout — the gap appears in round 1 and
+persists. Word reaches 1.0000 at round 1 for both models and never moves, which is the
+clearest evidence that Word is trivially separable under its Top-10 features and
+contributes almost no discriminative signal to the comparison.
+
+## 16. Communication overhead
 
 Measured from real Flower message payloads, not estimated from parameter counts.
 Instrumentation is `CommunicationLedger` in `cic_trap4phish_mfl/server_app.py`, hooked
-into `configure_train`, `configure_evaluate`, and `aggregate_train`.
+into `configure_train`, `configure_evaluate` and `aggregate_train`.
 
-Two quantities are recorded per message:
-
-- `Payload_Bytes` — `ArrayRecord.count_bytes()`, the serialized record including
-  per-tensor dtype/shape metadata
-- `Wire_Bytes` — `len(ArrayRecord.deflate())`, the compressed form actually transmitted
+The one measured quantity is `ArrayRecord.count_bytes()` — the serialized record,
+including per-tensor dtype and shape metadata.
 
 ```bash
-# after both federated runs
 python src/evaluation/communication_report.py
 ```
 
-| Model | Rounds | Clients | Upload | Download | Total payload | Total wire |
-|---|---:|---:|---:|---:|---:|---:|
-| MFL FedAvg | 5 | 3 | 456,360 B | 912,720 B | 1,369,080 B | 150,885 B |
-| MFL FedProx | 5 | 3 | 456,360 B | 912,720 B | 1,369,080 B | 150,885 B |
+| Model | Rounds | Clients | Upload | Download | Total |
+|---|---:|---:|---:|---:|---:|
+| MFL FedAvg | 5 | 3 | 456,360 B | 912,720 B | 1,369,080 B |
+| MFL FedProx | 5 | 3 | 456,360 B | 912,720 B | 1,369,080 B |
 
 Per client per round: 30,424 B up + 60,848 B down = 91,272 B. Download is 2× upload
 because the server broadcasts the global model for both the train and evaluate phases,
 while only train replies carry arrays back.
 
 **FedAvg and FedProx cost exactly the same.** The proximal term modifies the client's
-local loss and adds nothing to any message — so on this evidence FedProx's stability
-benefit is free in bandwidth.
+local loss and adds nothing to any message.
 
-Why estimation was not acceptable: the naive `num_params × 4` figure is **27,268 B**,
-which is 12% below the measured 30,424 B payload and 8× above the 3,353 B actually sent
-after deflation. It is wrong in both directions at once.
+The naive `num_params × 4` estimate is **27,268 B**, 12% below the measured 30,424 B,
+because it omits serialization metadata. That is why the measurement exists.
 
-Outputs: `results/comparison/communication_overhead.csv`,
-`results/comparison/communication_comparison.png`.
+> **Do not use `len(ArrayRecord.deflate())` as a transmitted size.** Despite the name,
+> `deflate()` returns the record's index of array identifiers — a list of content hashes —
+> not the compressed arrays:
+> ```
+> >>> ArrayRecord(model.state_dict()).deflate()[:40]
+> b'ArrayRecord 8bd56599df0aa04bfc76262929e25df5...'
+> ```
+> An earlier version of this project reported its length as a "compressed wire size".
+> That figure was meaningless and has been removed from the code and the stored CSVs.
 
-## 12. SHAP
+## 17. SHAP
 
 `fl-multimodal/final_inference/xai.py`. Background samples are drawn from the **training
 split** of the Top feature tables, using the same scaler as training, so explanations are
 in the model's own input space. Returns a base value plus per-feature contributions
 ranked by absolute impact, each tagged `SUPPORTS_MALICIOUS` or `SUPPORTS_NORMAL`.
 
-## 13. LIME
+Globally (Figure 11), the model relies on the features one would expect: Word is driven by
+`ole_object_type_count`, `macro_present`, `vba_keywords_count` and `dde_present`; Excel by
+`entropy_of_text` and the macro family; PDF by `metadata_size` and `entropy_of_streams`.
+
+## 18. LIME
 
 Same module. Fits a local surrogate around the single sample
 (`LimeTabularExplainer`, 1,000 perturbations) and returns weighted decision rules such as
@@ -258,7 +434,11 @@ scored.
 
 Both explainers run automatically inside `final_detector.py`; no extra command is needed.
 
-## 14. Direct inference
+SHAP and LIME do not always agree. In Figure 12 the two explainers disagree on the most
+confident malicious PDF: SHAP attributes almost all of the decision to `object_count`
+while LIME's strongest signal is `metadata_size > 0.66` pushing toward benign.
+
+## 19. Direct inference
 
 ```bash
 cd fl-multimodal
@@ -275,7 +455,7 @@ SHAP → LIME.
 Risk thresholds on malicious probability: `<0.20` LOW, `<0.50` MODERATE, `<0.80` HIGH,
 `≥0.80` CRITICAL.
 
-## 15. Frontend
+## 20. Frontend
 
 ```bash
 streamlit run app.py
@@ -286,9 +466,23 @@ shows file name, detected modality, prediction, malicious probability, normal
 probability, confidence, risk level, a plain-language reading of the verdict, then SHAP
 and LIME explanations and the extracted feature table.
 
-## 16. Installation
+To generate test documents first:
+
+```bash
+python docs/make_test_files.py
+```
+
+Writes structurally valid PDF / HTML / DOCX / XLSX files to `docs/sample_files/`. These
+are **synthetic and minimal** — they verify the plumbing, not detection quality, and
+several are scored MALICIOUS because they fall outside the training distribution.
+
+## 21. Installation
 
 Python **3.11.x** required (`fl-multimodal/pyproject.toml` pins `>=3.11,<3.12`).
+
+**Check your interpreter first.** If `python --version` is not 3.11.x, do not use
+`python -m venv` — the install fails at `ray==2.55.1` with a message that looks like a
+missing dependency but only means the interpreter is wrong.
 
 **Windows (PowerShell)**
 
@@ -308,8 +502,13 @@ python -m pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
-Every pin in `requirements.txt` was installed and verified together on Windows 11 /
-Python 3.11.9 with CPU-only torch.
+Then verify:
+
+```bash
+python docs/smoke_test.py
+```
+
+All ten checks must pass. If the dataset checks fail, your clone is missing `dataset/`.
 
 If you run Flower from an unusual working directory, set the project root explicitly:
 
@@ -320,23 +519,7 @@ export CIC_TRAP4PHISH_ROOT=/path/to/Project      # Windows: $env:CIC_TRAP4PHISH_
 `flwr run` stages the app into `~/.flwr/apps/`, so without this the code falls back to
 searching for the directory containing `dataset/`.
 
-## 17. Running the frontend
-
-```bash
-streamlit run app.py
-```
-
-To generate test documents first:
-
-```bash
-python docs/make_test_files.py
-```
-
-Writes structurally valid PDF / HTML / DOCX / XLSX files to `docs/sample_files/`. These
-are **synthetic and minimal** — they verify the plumbing, not detection quality, and
-several are scored MALICIOUS because they fall outside the training distribution.
-
-## 18. Running experiments
+## 22. Running everything
 
 ```bash
 # 1. baselines
@@ -354,11 +537,14 @@ python src/evaluation/compare_models.py
 # 4. communication overhead
 python src/evaluation/communication_report.py
 
-# 5. verify everything
+# 5. paper figures and tables (hours — see §15 for costs)
+python make_figures.py all
+
+# 6. verify everything
 python docs/smoke_test.py
 ```
 
-## 19. Viewing results
+## 23. Viewing results
 
 ```
 results/
@@ -366,24 +552,56 @@ results/
 ├── xgboost/           model/*.joblib  predictions/  metrics.csv  confusion_matrix.{png,csv}
 ├── mfl_fedavg/        *_global_model.pt  *_test_results.csv  predictions/  confusion_matrix.{png,csv}
 ├── mfl_fedprox/       *_global_model.pt  *_test_results.csv  predictions/  confusion_matrix.{png,csv}
+├── centralized_mlp_predictions.csv      single-run MLP predictions (Table 13/14)
 ├── comparison/
-│   ├── model_comparison.csv                 the four-model table
+│   ├── model_comparison.csv             the four-model table
 │   ├── model_comparison_per_modality.csv
 │   ├── communication_overhead.csv
-│   ├── accuracy_comparison.png
-│   ├── precision_comparison.png
-│   ├── recall_comparison.png
-│   ├── f1_comparison.png
-│   ├── roc_auc_comparison.png
+│   ├── {accuracy,precision,recall,f1,roc_auc}_comparison.png
 │   ├── overall_comparison.png
 │   ├── confusion_matrices.png
 │   ├── per_modality_f1.png
 │   └── communication_comparison.png
+├── figures/                             paper figures and table data
+│   ├── figure7_seeds.{png,pdf,json}
+│   ├── figure7_seeds_statistics.json    paired t, Wilcoxon, Brown–Forsythe
+│   ├── figure8_convergence.{png,pdf}
+│   ├── convergence_{fedavg,fedprox}.json
+│   ├── figure9_sensitivity.{png,pdf,json}
+│   ├── figure11_global_shap.{png,pdf,json}
+│   ├── figure12_local_explanations.{png,pdf}
+│   ├── table13_14.json                  pooled metrics + McNemar
+│   ├── table17_centralized_mlp.json     ten seeds
+│   └── table18_local_only.json          ten seeds per client
 └── reruns/            second training run + variance analysis (see its README)
 ```
 
 Graphs use matplotlib only — seaborn is deliberately not a dependency — with consistent
 model ordering: Random Forest, XGBoost, MFL FedAvg, MFL FedProx.
+
+## 24. Limitations
+
+1. **FedProx is not more accurate than FedAvg** (§12), and there is no evidence it is more
+   stable. Any claim to the contrary rests on a single run.
+2. **Centralized baselines outperform both federated models** — Random Forest 0.9835 vs
+   FedProx 0.9435.
+3. **No client gains accuracy by joining the federation** (§13). The benefit is coverage
+   of formats a client does not hold.
+4. **Five rounds stops training early.** Figure 9 shows F1 still rising at 30 rounds.
+5. **Word is trivially separable** under its Top-10 features — `macro_present`,
+   `dde_present`, `vba_keywords_count` are near-deterministic. All models reach ~1.0000,
+   so Word contributes little to the comparison.
+6. **The datasets are not paired at sample level**, so this is heterogeneous multimodal
+   federated learning, not fusion of one document's four views.
+7. **Deployment extractors are not the dataset authors' original pipeline.** They
+   implement the same feature schema, but raw-file accuracy is not comparable to the
+   CSV-based test metrics.
+8. **Simulated federation.** Three Flower SuperNodes on one machine — no real network.
+   Byte counts are real; wall-clock timings are not representative.
+9. **The centralized MLP uses one Adam over all formats, interleaved per epoch.** The
+   paper specifies "new per format", which refers to the client's per-round behaviour;
+   centrally there are no rounds, so this is an interpretation, documented in
+   `make_figures.py`.
 
 ---
 
@@ -391,17 +609,23 @@ model ordering: Random Forest, XGBoost, MFL FedAvg, MFL FedProx.
 
 ```
 Project/
+├── dataset/            CIC-Trap4Phish feature CSVs (runtime dependency, not just training)
 ├── src/
-│   ├── baselines/      train_baselines.py  (single RF + XGBoost implementation)│
+│   ├── baselines/      train_baselines.py  (single RF + XGBoost implementation)
+│   ├── analysis/       optional exploratory scripts
 │   └── evaluation/     compare_models.py, communication_report.py
-├── fl-multimodal/      Flower MFL app + final inference  
+├── fl-multimodal/      Flower MFL app + final inference (must stay one level below root)
 │   ├── cic_trap4phish_mfl/    model, data, client, server (+ communication ledger)
 │   └── final_inference/       detector, extractors, SHAP/LIME
-├── results/            see §19
+├── results/            see §23
 ├── docs/               smoke_test.py, make_test_files.py
+├── make_figures.py     paper figures and tables (§15)
 ├── app.py              Streamlit frontend
 ├── requirements.txt
 └── README.md
 ```
 
+## Dataset licence and citation
 
+CIC-Trap4Phish is distributed under CC BY-NC 4.0 — non-commercial academic use with
+attribution. See `dataset/Readme.txt` for the full citation.
