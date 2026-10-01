@@ -4,6 +4,7 @@ Figure generation for the CIC-Trap4Phish paper.
     python make_figures.py seeds        Figure 7  - F1 over ten seeds per model
     python make_figures.py centralized  Table 17/18 - centralized MLP, ten seeds
     python make_figures.py local        Table 18 - local-only models per client
+    python make_figures.py tables       Table 13/14 - pooled results and McNemar
     python make_figures.py convergence  Figure 8  - test F1 after each round
     python make_figures.py sensitivity  Figure 9  - sensitivity to mu and to rounds
     python make_figures.py shap         Figure 11 - global SHAP importance per format
@@ -850,6 +851,199 @@ def score_subset(model, modalities) -> dict:
     return row
 
 
+# ==================================================================
+# Table 13 / Table 14 - single-run pooled results and McNemar
+# ==================================================================
+
+TABLES_JSON = FIGURES / "table13_14.json"
+
+BOOTSTRAP_RESAMPLES = 1000
+
+
+def bootstrap_f1_ci(y_true, y_pred, resamples=BOOTSTRAP_RESAMPLES):
+    """95% percentile CI for F1, resampling test files with replacement."""
+
+    from sklearn.metrics import f1_score
+
+    rng = np.random.default_rng(42)
+    n = len(y_true)
+    scores = []
+
+    for _ in range(resamples):
+        idx = rng.integers(0, n, n)
+        scores.append(f1_score(y_true[idx], y_pred[idx], zero_division=0))
+
+    return (
+        float(np.percentile(scores, 2.5)),
+        float(np.percentile(scores, 97.5)),
+    )
+
+
+def full_metrics(y_true, y_pred, y_prob) -> dict:
+    """Every column Table 13 asks for."""
+
+    from sklearn.metrics import (
+        accuracy_score, confusion_matrix, f1_score,
+        precision_score, recall_score, roc_auc_score,
+    )
+
+    tn, fp, fn, tp = confusion_matrix(y_true, y_pred).ravel()
+    low, high = bootstrap_f1_ci(y_true, y_pred)
+
+    return {
+        "accuracy": float(accuracy_score(y_true, y_pred)),
+        "precision": float(precision_score(y_true, y_pred, zero_division=0)),
+        "recall": float(recall_score(y_true, y_pred, zero_division=0)),
+        "f1": float(f1_score(y_true, y_pred, zero_division=0)),
+        "f1_ci_low": low,
+        "f1_ci_high": high,
+        "roc_auc": float(roc_auc_score(y_true, y_prob)),
+        "fpr": float(fp / (fp + tn)),
+        "fp": int(fp),
+        "fn": int(fn),
+    }
+
+
+def mcnemar(correct_a: np.ndarray, correct_b: np.ndarray) -> dict:
+    """
+    Exact binomial McNemar test on paired predictions.
+
+    n_a: files only A gets right; n_b: files only B gets right.
+    """
+
+    from scipy import stats
+
+    n_a = int(np.sum(correct_a & ~correct_b))
+    n_b = int(np.sum(~correct_a & correct_b))
+    n = n_a + n_b
+
+    p = (
+        float(stats.binomtest(n_a, n, 0.5).pvalue)
+        if n > 0 else 1.0
+    )
+
+    return {"n_a": n_a, "n_b": n_b, "p": p, "n_discordant": n}
+
+
+def tables_13_14(resume: bool = True) -> None:
+    """Fill the Centralized MLP row of Table 13 and extend Table 14."""
+
+    import pandas as pd
+
+    print("Table 13 / Table 14")
+
+    results = PROJECT_ROOT / "results"
+
+    preds = {}
+    for name, rel in (
+        ("Random Forest", "random_forest/predictions/pooled.csv"),
+        ("XGBoost", "xgboost/predictions/pooled.csv"),
+        ("MFL FedAvg", "mfl_fedavg/predictions/pooled.csv"),
+        ("MFL FedProx", "mfl_fedprox/predictions/pooled.csv"),
+    ):
+        preds[name] = pd.read_csv(results / rel)
+
+    y_true = preds["Random Forest"].y_true.values
+    modality = preds["Random Forest"].modality.values
+
+    for name, df in preds.items():
+        if not (df.y_true.values == y_true).all():
+            raise RuntimeError(f"{name} predictions are not row-aligned")
+
+    # ---- Centralized MLP, single run (seed 0) ----
+
+    print("  training centralized MLP (seed 0) for the single-run row ...")
+
+    model = train_centralized_mlp(0)
+
+    mlp_pred, mlp_prob = [], []
+    for m in MODALITIES:
+        X, _ = get_global_test_data(m)
+        prob = predict_fn(model, m)(X)
+        mlp_prob.append(prob)
+        mlp_pred.append((prob >= 0.5).astype(int))
+
+    mlp = pd.DataFrame({
+        "modality": modality,
+        "y_true": y_true,
+        "y_pred": np.concatenate(mlp_pred),
+        "y_prob_malicious": np.concatenate(mlp_prob),
+    })
+    mlp.to_csv(results / "centralized_mlp_predictions.csv", index=False)
+    preds["Centralized MLP"] = mlp
+
+    # ---- Table 13 ----
+
+    order = ["Random Forest", "XGBoost", "Centralized MLP",
+             "MFL FedAvg", "MFL FedProx"]
+
+    table13 = {}
+    for name in order:
+        df = preds[name]
+        table13[name] = full_metrics(
+            df.y_true.values, df.y_pred.values, df.y_prob_malicious.values
+        )
+
+    print()
+    print("  TABLE 13 (single run per model)")
+    print(f"    {'Model':<17}{'Acc':>8}{'Prec':>8}{'Rec':>8}{'F1':>8}"
+          f"{'[95% CI]':>20}{'AUC':>8}{'FPR':>8}{'FP':>7}{'FN':>7}")
+    for name in order:
+        r = table13[name]
+        ci = f"[{r['f1_ci_low']:.4f}, {r['f1_ci_high']:.4f}]"
+        mark = "  <-- new" if name == "Centralized MLP" else ""
+        print(f"    {name:<17}{r['accuracy']:>8.4f}{r['precision']:>8.4f}"
+              f"{r['recall']:>8.4f}{r['f1']:>8.4f}{ci:>20}"
+              f"{r['roc_auc']:>8.4f}{r['fpr']*100:>7.2f}%"
+              f"{r['fp']:>7,}{r['fn']:>7,}{mark}")
+
+    # ---- Table 14 ----
+
+    correct = {n: (df.y_pred.values == y_true) for n, df in preds.items()}
+
+    pairs = [
+        ("Random Forest", "XGBoost"),
+        ("Random Forest", "MFL FedProx"),
+        ("XGBoost", "MFL FedProx"),
+        ("MFL FedProx", "MFL FedAvg"),
+        # New pairings involving the centralized MLP.
+        ("Random Forest", "Centralized MLP"),
+        ("Centralized MLP", "MFL FedProx"),
+        ("Centralized MLP", "MFL FedAvg"),
+    ]
+
+    table14 = []
+    print()
+    print("  TABLE 14 McNemar on the 15,860 test files")
+    print(f"    {'Model A':<17}{'Model B':<17}{'n_A':>8}{'n_B':>8}{'p':>14}")
+
+    for a, b in pairs:
+        r = mcnemar(correct[a], correct[b])
+        table14.append({"model_a": a, "model_b": b, **r})
+        p = "< 1e-100" if r["p"] < 1e-100 else f"{r['p']:.3g}"
+        mark = "  <-- new" if "Centralized MLP" in (a, b) else ""
+        print(f"    {a:<17}{b:<17}{r['n_a']:>8,}{r['n_b']:>8,}{p:>14}{mark}")
+
+    # ---- where the disagreements fall, by format ----
+
+    print()
+    print("  Where Random Forest is right and the model is wrong, by format")
+    for name in ("Centralized MLP", "MFL FedProx"):
+        only_rf = correct["Random Forest"] & ~correct[name]
+        counts = {
+            m: int(np.sum(only_rf & (modality == m))) for m in MODALITIES
+        }
+        print(f"    vs {name:<17} total {int(only_rf.sum()):>5,}  "
+              + "  ".join(f"{m} {c:,}" for m, c in counts.items()))
+
+    TABLES_JSON.write_text(
+        json.dumps({"table13": table13, "table14": table14}, indent=2),
+        encoding="utf-8",
+    )
+    print()
+    print(f"  wrote {TABLES_JSON.relative_to(PROJECT_ROOT)}")
+
+
 LOCAL_JSON = FIGURES / "table18_local_only.json"
 
 
@@ -1261,7 +1455,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "figure",
-        choices=["seeds", "centralized", "local", "convergence", "sensitivity",
+        choices=["seeds", "centralized", "local", "tables", "convergence",
+                 "sensitivity",
                  "shap", "lime", "all"],
     )
     parser.add_argument(
@@ -1277,6 +1472,8 @@ def main() -> None:
         table_centralized(resume=resume)
     if args.figure in ("local", "all"):
         table_local_only(resume=resume)
+    if args.figure in ("tables", "all"):
+        tables_13_14(resume=resume)
     if args.figure in ("convergence", "all"):
         figure_convergence(resume=resume)
     if args.figure in ("sensitivity", "all"):
