@@ -23,7 +23,7 @@ to decompose *why* the gaps between them appear.
 All are scored on **byte-identical test sets** of 15,860 files, so the comparison is
 like-for-like.
 
-> **Read §12 before citing the FedAvg vs FedProx comparison.** Over ten seeds, FedAvg is
+> **Read "Repeated runs over ten seeds" before citing the FedAvg vs FedProx comparison.** Over ten seeds, FedAvg is
 > significantly *more* accurate than FedProx, and there is no evidence FedProx is more
 > stable. A single run favours either method by chance.
 
@@ -52,9 +52,9 @@ Federated training uses the CSV feature tables, not raw files:
 
 | Client | Modalities held | Local training files |
 |---|---|---:|
-| 0 (paper Client 1) | PDF + HTML | 12,574 |
-| 1 (paper Client 2) | HTML + Word | 19,198 |
-| 2 (paper Client 3) | PDF + Excel | 18,973 |
+| 0 | PDF + HTML | 12,574 |
+| 1 | HTML + Word | 19,198 |
+| 2 | PDF + Excel | 18,973 |
 
 Each modality has its own encoder (`10→32` for PDF/Word/Excel, `13→32` for HTML). Only
 clients owning a modality update that encoder; the shared classifier is aggregated from
@@ -217,7 +217,7 @@ Reads the baselines' saved metrics, re-runs both MFL checkpoints in inference mo
 writes `results/comparison/model_comparison.csv`, the per-modality table, and all
 comparison graphs and confusion matrices.
 
-### Single-run pooled results (Table 13)
+### Single-run pooled results
 
 F1 carries a 95% bootstrap confidence interval over test files, 1,000 resamples.
 
@@ -235,7 +235,7 @@ baselines see every training row, the federated clients never share raw data. Th
 contribution is privacy-preserving training at a measured accuracy cost, not a win over
 centralized ML.
 
-### Paired comparisons (Table 14)
+### Paired comparisons
 
 McNemar's exact test on the 15,860 test files. `n_A` is files only model A gets right.
 
@@ -252,7 +252,7 @@ McNemar's exact test on the 15,860 test files. `n_A` is files only model A gets 
 Every step is significant, and the ordering is strict:
 Random Forest > Centralized MLP > MFL FedProx > MFL FedAvg.
 
-## 12. Repeated runs over ten seeds (Table 17)
+## 12. Repeated runs over ten seeds
 
 Each neural model trained with seeds 0–9. The data split stays at seed 42 throughout, so
 the test sets are identical in every run.
@@ -280,7 +280,7 @@ seeds. The released run's 0.8236 was a rare event — roughly one observation in
 Ten seeds cannot estimate the frequency of something that rare, so the data supports
 "it was observed", not "FedProx prevents it".
 
-## 13. Decomposing the cost of federation (Table 18)
+## 13. Decomposing the cost of federation
 
 | Model | PDF | HTML | Word | Excel | Pooled |
 |---|---:|---:|---:|---:|---:|
@@ -320,7 +320,7 @@ scores at least as well alone on its own formats:
 The federation's value here is **coverage, not accuracy**: Client 2 gains the ability to
 score PDF and Excel at all, which it otherwise cannot do.
 
-## 14. Sensitivity to µ and training length (Figure 9)
+## 14. Sensitivity to µ and training length
 
 16 runs: µ ∈ {0.001, 0.01, 0.1, 1.0} × {5, 10, 20, 30} rounds.
 
@@ -336,17 +336,17 @@ score PDF and Excel at all, which it otherwise cannot do.
 - µ = 0.001 and µ = 0.01 are within run-to-run noise of each other. Single run per cell,
   so small differences between adjacent µ values are not meaningful.
 
-## 15. Paper figures and tables
+## 15. Extended analysis
 
 ```bash
-python make_figures.py seeds        # Figure 7  — F1 over ten seeds per model
-python make_figures.py convergence  # Figure 8  — test F1 after each round
-python make_figures.py sensitivity  # Figure 9  — sensitivity to µ and rounds
-python make_figures.py shap         # Figure 11 — global SHAP importance per format
-python make_figures.py lime         # Figure 12 — local explanations for two files
-python make_figures.py centralized  # Tables 17/18 — centralized MLP, ten seeds
-python make_figures.py local        # Table 18 — local-only models per client
-python make_figures.py tables       # Tables 13/14 — pooled results and McNemar
+python make_figures.py seeds        # F1 over ten seeds per federated model
+python make_figures.py convergence  # test F1 after each communication round
+python make_figures.py sensitivity  # sensitivity to µ and number of rounds
+python make_figures.py shap         # global SHAP importance per format
+python make_figures.py lime         # local explanations for two test files
+python make_figures.py centralized  # centralized MLP baseline, ten seeds
+python make_figures.py local        # local-only models, one per client
+python make_figures.py tables       # pooled metrics and McNemar comparisons
 ```
 
 | Command | Cost | Produces |
@@ -362,15 +362,16 @@ Every training command checkpoints after each run and **resumes where it left of
 an interrupted sweep costs only the run in flight. All of them back up the released
 checkpoints before training and restore them afterwards.
 
-| Figure | Shows |
+| Command | Plot it produces |
 |---|---|
-| 7 | Pooled F1 distribution over ten seeds, and per-format mean ± sd |
-| 8 | Test F1 after each of 30 rounds, pooled and per format |
-| 9 | Pooled and HTML F1 across the µ × rounds grid |
-| 11 | Mean \|SHAP\| per feature per format, coloured by direction |
-| 12 | SHAP and LIME for the most confident malicious PDF and the worst benign-HTML false positive |
+| `seeds` | Pooled F1 distribution over ten seeds, and per-format mean ± sd |
+| `convergence` | Test F1 after each of 30 rounds, pooled and per format |
+| `sensitivity` | Pooled and HTML F1 across the µ × rounds grid |
+| `shap` | Mean \|SHAP\| per feature per format, coloured by direction |
+| `lime` | SHAP and LIME for the most confident malicious PDF and the worst benign-HTML false positive |
+| `centralized`, `local`, `tables` | No plot — numeric output and JSON only |
 
-**What Figure 8 shows:** both models converge by round ~5 and gain little to round 30.
+**What the convergence analysis shows:** both models converge by round ~5 and gain little to round 30.
 FedAvg sits above FedProx on PDF and HTML throughout — the gap appears in round 1 and
 persists. Word reaches 1.0000 at round 1 for both models and never moves, which is the
 clearest evidence that Word is trivially separable under its Top-10 features and
@@ -421,7 +422,7 @@ split** of the Top feature tables, using the same scaler as training, so explana
 in the model's own input space. Returns a base value plus per-feature contributions
 ranked by absolute impact, each tagged `SUPPORTS_MALICIOUS` or `SUPPORTS_NORMAL`.
 
-Globally (Figure 11), the model relies on the features one would expect: Word is driven by
+Globally, the model relies on the features one would expect: Word is driven by
 `ole_object_type_count`, `macro_present`, `vba_keywords_count` and `dde_present`; Excel by
 `entropy_of_text` and the macro family; PDF by `metadata_size` and `entropy_of_streams`.
 
@@ -434,8 +435,7 @@ scored.
 
 Both explainers run automatically inside `final_detector.py`; no extra command is needed.
 
-SHAP and LIME do not always agree. In Figure 12 the two explainers disagree on the most
-confident malicious PDF: SHAP attributes almost all of the decision to `object_count`
+SHAP and LIME do not always agree. On the most confident malicious PDF in the test set: SHAP attributes almost all of the decision to `object_count`
 while LIME's strongest signal is `metadata_size > 0.66` pushing toward benign.
 
 ## 19. Direct inference
@@ -537,7 +537,7 @@ python src/evaluation/compare_models.py
 # 4. communication overhead
 python src/evaluation/communication_report.py
 
-# 5. paper figures and tables (hours — see §15 for costs)
+# 5. extended analysis (hours — see Section 15 for costs)
 python make_figures.py all
 
 # 6. verify everything
@@ -552,7 +552,7 @@ results/
 ├── xgboost/           model/*.joblib  predictions/  metrics.csv  confusion_matrix.{png,csv}
 ├── mfl_fedavg/        *_global_model.pt  *_test_results.csv  predictions/  confusion_matrix.{png,csv}
 ├── mfl_fedprox/       *_global_model.pt  *_test_results.csv  predictions/  confusion_matrix.{png,csv}
-├── centralized_mlp_predictions.csv      single-run MLP predictions (Table 13/14)
+├── centralized_mlp_predictions.csv      single-run centralized MLP predictions
 ├── comparison/
 │   ├── model_comparison.csv             the four-model table
 │   ├── model_comparison_per_modality.csv
@@ -562,7 +562,7 @@ results/
 │   ├── confusion_matrices.png
 │   ├── per_modality_f1.png
 │   └── communication_comparison.png
-├── figures/                             paper figures and table data
+├── figures/                             extended analysis outputs
 │   ├── figure7_seeds.{png,pdf,json}
 │   ├── figure7_seeds_statistics.json    paired t, Wilcoxon, Brown–Forsythe
 │   ├── figure8_convergence.{png,pdf}
@@ -581,13 +581,13 @@ model ordering: Random Forest, XGBoost, MFL FedAvg, MFL FedProx.
 
 ## 24. Limitations
 
-1. **FedProx is not more accurate than FedAvg** (§12), and there is no evidence it is more
+1. **FedProx is not more accurate than FedAvg** (Section 12), and there is no evidence it is more
    stable. Any claim to the contrary rests on a single run.
 2. **Centralized baselines outperform both federated models** — Random Forest 0.9835 vs
    FedProx 0.9435.
-3. **No client gains accuracy by joining the federation** (§13). The benefit is coverage
+3. **No client gains accuracy by joining the federation** (Section 13). The benefit is coverage
    of formats a client does not hold.
-4. **Five rounds stops training early.** Figure 9 shows F1 still rising at 30 rounds.
+4. **Five rounds stops training early.** The sensitivity analysis shows F1 still rising at 30 rounds.
 5. **Word is trivially separable** under its Top-10 features — `macro_present`,
    `dde_present`, `vba_keywords_count` are near-deterministic. All models reach ~1.0000,
    so Word contributes little to the comparison.
@@ -599,7 +599,7 @@ model ordering: Random Forest, XGBoost, MFL FedAvg, MFL FedProx.
 8. **Simulated federation.** Three Flower SuperNodes on one machine — no real network.
    Byte counts are real; wall-clock timings are not representative.
 9. **The centralized MLP uses one Adam over all formats, interleaved per epoch.** The
-   paper specifies "new per format", which refers to the client's per-round behaviour;
+   per-format optimizer convention refers to the client's per-round behaviour;
    centrally there are no rounds, so this is an interpretation, documented in
    `make_figures.py`.
 
@@ -617,9 +617,9 @@ Project/
 ├── fl-multimodal/      Flower MFL app + final inference (must stay one level below root)
 │   ├── cic_trap4phish_mfl/    model, data, client, server (+ communication ledger)
 │   └── final_inference/       detector, extractors, SHAP/LIME
-├── results/            see §23
+├── results/            see Section 23
 ├── docs/               smoke_test.py, make_test_files.py
-├── make_figures.py     paper figures and tables (§15)
+├── make_figures.py     extended analysis scripts (Section 15)
 ├── app.py              Streamlit frontend
 ├── requirements.txt
 └── README.md
