@@ -1,13 +1,19 @@
 """
 Figure generation for the CIC-Trap4Phish paper.
 
+    python make_figures.py seeds        Figure 7  - F1 over ten seeds per model
+    python make_figures.py convergence  Figure 8  - test F1 after each round
+    python make_figures.py sensitivity  Figure 9  - sensitivity to mu and to rounds
     python make_figures.py shap         Figure 11 - global SHAP importance per format
     python make_figures.py lime         Figure 12 - local explanations for two test files
-    python make_figures.py sensitivity  Figure 9  - sensitivity to mu and to rounds
 
 `shap` and `lime` read the released FedProx checkpoint and the test split;
-they train nothing. `sensitivity` runs a 4 x 4 sweep of federated trainings
-and is the only expensive command here.
+they train nothing and finish in a minute or two.
+
+`seeds` (20 runs), `convergence` (2 long runs) and `sensitivity` (16 runs)
+each train models and take hours. All three checkpoint after every run and
+resume where they left off, and all three restore the released checkpoints
+that training overwrites.
 
 Figures are written to results/figures/.
 """
@@ -17,6 +23,7 @@ from __future__ import annotations
 import argparse
 import json
 import subprocess
+import time
 import sys
 from pathlib import Path
 
@@ -362,6 +369,384 @@ ROUND_GRID = (5, 10, 20, 30)
 SWEEP_JSON = FIGURES / "figure9_sensitivity.json"
 
 
+def _flwr_env():
+    """Environment for a `flwr run` subprocess."""
+
+    import os
+
+    scripts = PROJECT_ROOT / ".venv" / "Scripts"
+    env = os.environ.copy()
+    env["PATH"] = f"{scripts}{os.pathsep}{env.get('PATH', '')}"
+    env["CIC_TRAP4PHISH_ROOT"] = str(PROJECT_ROOT)
+    env["PYTHONIOENCODING"] = "utf-8"
+
+    exe = scripts / "flwr.exe"
+    return (str(exe) if exe.exists() else "flwr"), env
+
+
+def _protect(algorithm: str):
+    """Back up the released checkpoint before a run overwrites it."""
+
+    ckpt = (
+        PROJECT_ROOT / "results" / f"mfl_{algorithm}"
+        / f"mfl_{algorithm}_global_model.pt"
+    )
+    backup = ckpt.with_suffix(".sweep_backup")
+
+    if ckpt.exists() and not backup.exists():
+        backup.write_bytes(ckpt.read_bytes())
+
+    return ckpt, backup
+
+
+def _kill_stray_flower() -> None:
+    """
+    Leftover SuperLink / Ray processes make the next run stall waiting for
+    a third SuperNode that never joins. Clear them between runs.
+    """
+
+    subprocess.run(
+        ["powershell", "-NoProfile", "-Command",
+         "Get-Process | Where-Object { $_.ProcessName -match 'flwr|flower' } "
+         "| Stop-Process -Force -ErrorAction SilentlyContinue"],
+        capture_output=True, text=True,
+    )
+    time.sleep(3)
+
+
+def _train(algorithm: str, extra: str, timeout: int = 14400, attempts: int = 3):
+    """Run one federated training; return the trained model."""
+
+    ckpt, backup = _protect(algorithm)
+    flwr, env = _flwr_env()
+
+    mu = 0.1 if algorithm == "fedprox" else 0.0
+
+    last = ""
+
+    for attempt in range(1, attempts + 1):
+
+        _kill_stray_flower()
+
+        before = ckpt.stat().st_mtime if ckpt.exists() else 0
+
+        proc = subprocess.run(
+            [flwr, "run", ".", "--run-config",
+             f"algorithm='{algorithm}' proximal-mu={mu} {extra}", "--stream"],
+            cwd=PROJECT_ROOT / "fl-multimodal",
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=timeout, env=env,
+        )
+
+        if ckpt.exists() and ckpt.stat().st_mtime != before:
+            break
+
+        last = (proc.stderr or proc.stdout or "")[-300:]
+        print(f"    attempt {attempt}/{attempts} produced no checkpoint; "
+              f"retrying", flush=True)
+
+    else:
+        raise RuntimeError(
+            f"{algorithm} ({extra}): no checkpoint after {attempts} "
+            f"attempts. Last output:\n{last}"
+        )
+
+    model = MultiModalMFLModel()
+    model.load_state_dict(
+        torch.load(ckpt, map_location="cpu", weights_only=True)
+    )
+    model.eval()
+
+    if backup.exists():
+        ckpt.write_bytes(backup.read_bytes())
+
+    return model
+
+
+def score_model(model) -> dict:
+    """Pooled and per-format metrics on the shared test set."""
+
+    from sklearn.metrics import accuracy_score, confusion_matrix, f1_score
+
+    row, t, p = {}, [], []
+
+    for modality in MODALITIES:
+        X, y = get_global_test_data(modality)
+        prob = predict_fn(model, modality)(X)
+        pred = (prob >= 0.5).astype(int)
+        row[modality] = float(f1_score(y, pred, zero_division=0))
+        t.append(y)
+        p.append(pred)
+
+    true, pred = np.concatenate(t), np.concatenate(p)
+    tn, fp, fn, tp = confusion_matrix(true, pred).ravel()
+
+    row["pooled_f1"] = float(f1_score(true, pred, zero_division=0))
+    row["pooled_accuracy"] = float(accuracy_score(true, pred))
+    row["pooled_fpr"] = float(fp / (fp + tn))
+
+    return row
+
+
+# ==================================================================
+# Figure 7 - distribution of F1 over ten seeds
+# ==================================================================
+
+SEEDS = tuple(range(10))
+SEEDS_JSON = FIGURES / "figure7_seeds.json"
+
+
+def figure_seeds(resume: bool = True) -> None:
+    """Ten seeds per federated model, plus the tests the paper specifies."""
+
+    print("Figure 7 - distribution of F1 over ten seeds per federated model")
+    print(f"  {len(SEEDS)} seeds x 2 models = {len(SEEDS) * 2} training runs")
+
+    FIGURES.mkdir(parents=True, exist_ok=True)
+
+    done = {}
+    if resume and SEEDS_JSON.exists():
+        for r in json.loads(SEEDS_JSON.read_text(encoding="utf-8")):
+            done[(r["model"], r["seed"])] = r
+        print(f"  resuming: {len(done)} of {len(SEEDS) * 2} already complete")
+
+    for algorithm in ("fedavg", "fedprox"):
+        name = "MFL FedAvg" if algorithm == "fedavg" else "MFL FedProx"
+
+        for seed in SEEDS:
+            if (name, seed) in done:
+                continue
+
+            print(f"  {name} seed={seed} ...", flush=True)
+
+            model = _train(algorithm, f"num-server-rounds=5 seed={seed} "
+                                      f"measure-communication=false")
+
+            r = {"model": name, "seed": seed, **score_model(model)}
+            done[(name, seed)] = r
+
+            SEEDS_JSON.write_text(
+                json.dumps(list(done.values()), indent=2), encoding="utf-8"
+            )
+            print(f"    pooled F1={r['pooled_f1']:.4f} "
+                  f"acc={r['pooled_accuracy']:.4f} Word={r['Word']:.4f}")
+
+    _cleanup_backups()
+    plot_seeds(list(done.values()))
+
+
+def seed_statistics(rows: list[dict]) -> dict:
+    """The tests Table 12 specifies for the seed-level comparison."""
+
+    from scipy import stats
+
+    a = [r for r in rows if r["model"] == "MFL FedAvg"]
+    b = [r for r in rows if r["model"] == "MFL FedProx"]
+
+    by_seed_a = {r["seed"]: r for r in a}
+    by_seed_b = {r["seed"]: r for r in b}
+    paired = sorted(set(by_seed_a) & set(by_seed_b))
+
+    fa = np.array([by_seed_a[s]["pooled_f1"] for s in paired])
+    fb = np.array([by_seed_b[s]["pooled_f1"] for s in paired])
+
+    out = {"n_pairs": len(paired)}
+
+    if len(paired) >= 2:
+        out["paired_t_p"] = float(stats.ttest_rel(fb, fa).pvalue)
+        try:
+            out["wilcoxon_p"] = float(stats.wilcoxon(fb, fa).pvalue)
+        except ValueError:
+            out["wilcoxon_p"] = None
+        # Brown-Forsythe = Levene centred on the median.
+        out["brown_forsythe_p"] = float(
+            stats.levene(fa, fb, center="median").pvalue
+        )
+
+    for label, arr, src in (
+        ("FedAvg", fa, a), ("FedProx", fb, b),
+    ):
+        acc = np.array([r["pooled_accuracy"] for r in src])
+        fpr = np.array([r["pooled_fpr"] for r in src])
+        out[label] = {
+            "f1_mean": float(arr.mean()), "f1_sd": float(arr.std(ddof=1)),
+            "f1_min": float(arr.min()), "f1_max": float(arr.max()),
+            "acc_mean": float(acc.mean()), "acc_sd": float(acc.std(ddof=1)),
+            "fpr_mean": float(fpr.mean()), "fpr_sd": float(fpr.std(ddof=1)),
+        }
+
+    return out
+
+
+def plot_seeds(rows: list[dict]) -> None:
+
+    models = ["MFL FedAvg", "MFL FedProx"]
+    colors = {"MFL FedAvg": "#e08a3c", "MFL FedProx": "#1f5c85"}
+
+    fig, (ax_box, ax_fmt) = plt.subplots(1, 2, figsize=(12.5, 4.8))
+
+    # ---- left: pooled F1 distribution ----
+    data = [
+        [r["pooled_f1"] for r in rows if r["model"] == m] for m in models
+    ]
+
+    bp = ax_box.boxplot(
+        data, widths=0.45, patch_artist=True, medianprops=dict(color="white",
+        linewidth=1.6), showfliers=False,
+    )
+    for patch, m in zip(bp["boxes"], models):
+        patch.set_facecolor(colors[m])
+        patch.set_alpha(0.85)
+        patch.set_edgecolor("none")
+
+    for i, m in enumerate(models, start=1):
+        pts = [r["pooled_f1"] for r in rows if r["model"] == m]
+        jitter = (RNG.random(len(pts)) - 0.5) * 0.16
+        ax_box.scatter(np.full(len(pts), i) + jitter, pts, s=26,
+                       color="#222222", zorder=3, alpha=0.75)
+
+    ax_box.set_xticks([1, 2])
+    ax_box.set_xticklabels(models, fontsize=10)
+    ax_box.set_ylabel("pooled F1", fontsize=9.5)
+    ax_box.set_title(f"Pooled F1 over {len(data[0])} seeds", fontsize=11,
+                     fontweight="600", pad=8)
+    ax_box.yaxis.grid(True, color=C_GRID, linewidth=0.7)
+    style(ax_box)
+
+    # ---- right: per-format spread ----
+    width = 0.36
+    x = np.arange(len(MODALITIES))
+
+    for i, m in enumerate(models):
+        means = [np.mean([r[f] for r in rows if r["model"] == m])
+                 for f in MODALITIES]
+        sds = [np.std([r[f] for r in rows if r["model"] == m], ddof=1)
+               for f in MODALITIES]
+        ax_fmt.bar(x + (i - 0.5) * width, means, width * 0.92, yerr=sds,
+                   capsize=3, label=m, color=colors[m],
+                   edgecolor="white", linewidth=0.8,
+                   error_kw=dict(ecolor="#444444", lw=1.1))
+
+    ax_fmt.set_xticks(x)
+    ax_fmt.set_xticklabels(MODALITIES, fontsize=10)
+    ax_fmt.set_ylabel("F1 (mean +/- sd)", fontsize=9.5)
+    ax_fmt.set_ylim(0, 1.08)
+    ax_fmt.set_title("F1 per format", fontsize=11, fontweight="600", pad=8)
+    ax_fmt.legend(frameon=False, fontsize=9, loc="lower left")
+    ax_fmt.yaxis.grid(True, color=C_GRID, linewidth=0.7)
+    style(ax_fmt)
+
+    fig.suptitle(
+        "Variability of the federated models across training seeds",
+        fontsize=12.5, fontweight="600", y=1.02,
+    )
+    fig.tight_layout()
+    save(fig, "figure7_seeds.png")
+
+    stats_out = seed_statistics(rows)
+    (FIGURES / "figure7_seeds_statistics.json").write_text(
+        json.dumps(stats_out, indent=2), encoding="utf-8"
+    )
+
+    print()
+    print("  TABLE 17 values")
+    for m in ("FedAvg", "FedProx"):
+        s = stats_out[m]
+        print(f"    MFL {m:<8} acc {s['acc_mean']:.4f} +/- {s['acc_sd']:.4f}   "
+              f"F1 {s['f1_mean']:.4f} +/- {s['f1_sd']:.4f}   "
+              f"FPR {s['fpr_mean']:.4f} +/- {s['fpr_sd']:.4f}")
+    print(f"    paired t (F1)      p = {stats_out.get('paired_t_p')}")
+    print(f"    Wilcoxon (F1)      p = {stats_out.get('wilcoxon_p')}")
+    print(f"    Brown-Forsythe     p = {stats_out.get('brown_forsythe_p')}")
+
+
+# ==================================================================
+# Figure 8 - convergence over communication rounds
+# ==================================================================
+
+CONVERGENCE_ROUNDS = 30
+
+
+def figure_convergence(resume: bool = True) -> None:
+    """Per-round test metrics for both federated models."""
+
+    print("Figure 8 - convergence over communication rounds")
+    print(f"  {CONVERGENCE_ROUNDS} rounds per model, test set scored each round")
+
+    FIGURES.mkdir(parents=True, exist_ok=True)
+
+    histories = {}
+
+    for algorithm in ("fedavg", "fedprox"):
+        name = "MFL FedAvg" if algorithm == "fedavg" else "MFL FedProx"
+        path = FIGURES / f"convergence_{algorithm}.json"
+
+        if resume and path.exists():
+            histories[name] = json.loads(path.read_text(encoding="utf-8"))
+            print(f"  {name}: reusing existing {path.name}")
+            continue
+
+        print(f"  training {name} for {CONVERGENCE_ROUNDS} rounds ...",
+              flush=True)
+
+        _train(algorithm,
+               f"num-server-rounds={CONVERGENCE_ROUNDS} seed=0 "
+               f"log-per-round=true measure-communication=false",
+               timeout=21600)
+
+        histories[name] = json.loads(path.read_text(encoding="utf-8"))
+
+    _cleanup_backups()
+    plot_convergence(histories)
+
+
+def plot_convergence(histories: dict) -> None:
+
+    colors = {"MFL FedAvg": "#e08a3c", "MFL FedProx": "#1f5c85"}
+
+    fig, axes = plt.subplots(1, 5, figsize=(18, 3.9), sharex=True)
+
+    panels = [("pooled_f1", "Pooled")] + [(m, m) for m in MODALITIES]
+
+    for ax, (key, title) in zip(axes, panels):
+        for name, hist in histories.items():
+            rounds = [h["round"] for h in hist]
+            vals = [h[key] for h in hist]
+            ax.plot(rounds, vals, marker="o", markersize=3.4, linewidth=1.9,
+                    color=colors[name], label=name)
+
+        ax.set_title(title, fontsize=10.5, fontweight="600", pad=7)
+        ax.set_xlabel("round", fontsize=9)
+        ax.set_ylim(0.55, 1.03)
+        ax.yaxis.grid(True, color=C_GRID, linewidth=0.7)
+        style(ax)
+
+    axes[0].set_ylabel("test F1", fontsize=9.5)
+    axes[0].legend(frameon=False, fontsize=8.5, loc="lower right")
+
+    fig.suptitle(
+        "Test F1 after each communication round",
+        fontsize=12.5, fontweight="600", y=1.04,
+    )
+    fig.tight_layout()
+    save(fig, "figure8_convergence.png")
+
+
+def _cleanup_backups() -> None:
+    """Restore any released checkpoint a sweep left overwritten."""
+
+    for algorithm in ("fedavg", "fedprox"):
+        ckpt = (
+            PROJECT_ROOT / "results" / f"mfl_{algorithm}"
+            / f"mfl_{algorithm}_global_model.pt"
+        )
+        backup = ckpt.with_suffix(".sweep_backup")
+        if backup.exists():
+            ckpt.write_bytes(backup.read_bytes())
+            backup.unlink()
+            print(f"  restored released {algorithm} checkpoint")
+
+
 def run_one(mu: float, rounds: int) -> dict:
     """One federated training at (mu, rounds), then score the global model."""
 
@@ -528,20 +913,26 @@ def plot_sensitivity(rows: list[dict]) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "figure", choices=["shap", "lime", "sensitivity", "all"]
+        "figure",
+        choices=["seeds", "convergence", "sensitivity", "shap", "lime", "all"],
     )
     parser.add_argument(
         "--no-resume", action="store_true",
-        help="sensitivity: ignore partial results and restart the sweep",
+        help="ignore partial results and restart the sweep",
     )
     args = parser.parse_args()
+    resume = not args.no_resume
 
+    if args.figure in ("seeds", "all"):
+        figure_seeds(resume=resume)
+    if args.figure in ("convergence", "all"):
+        figure_convergence(resume=resume)
+    if args.figure in ("sensitivity", "all"):
+        figure_sensitivity(resume=resume)
     if args.figure in ("shap", "all"):
         figure_shap()
     if args.figure in ("lime", "all"):
         figure_lime()
-    if args.figure in ("sensitivity", "all"):
-        figure_sensitivity(resume=not args.no_resume)
 
 
 if __name__ == "__main__":

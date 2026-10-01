@@ -103,7 +103,53 @@ DEFAULT_LOCAL_EPOCHS = 2
 
 DEFAULT_LEARNING_RATE = 0.001
 
+# Seed of the DATA split and client partition only. It is fixed at 42 in
+# every experiment so the test sets are identical across runs. It does
+# NOT control weight initialization, dropout masks or mini-batch order —
+# those are seeded separately by set_run_seed() below.
 SEED = 42
+
+
+_SEEDED = False
+
+
+def set_run_seed(seed: int, client_id: int) -> None:
+    """
+    Seed the sources of randomness that differ between training runs.
+
+    Weight initialization, dropout masks and mini-batch order were
+    previously unseeded, which is why two otherwise identical runs could
+    produce very different models. Pass `seed` in the run config to make
+    a run reproducible.
+
+    Seeded ONCE per client process, not once per round. Flower calls
+    train() again every round, so re-seeding there would hand every round
+    the same dropout masks and the same mini-batch order — which is not
+    what "seed the run" means, and would understate the run-to-run
+    variance these seeds exist to measure. Seeding once lets the RNG
+    stream advance across rounds exactly as it does unseeded.
+
+    Each client is offset by its id so the three clients do not draw
+    identical streams, while the run as a whole stays reproducible.
+    """
+
+    global _SEEDED
+
+    if _SEEDED:
+        return
+
+    import random as _random
+
+    effective = int(seed) * 1000 + int(client_id)
+
+    _random.seed(effective)
+    np.random.seed(effective)
+    torch.manual_seed(effective)
+    torch.cuda.manual_seed_all(effective)
+
+    _SEEDED = True
+
+    print(f"[SEED] client {client_id} seeded once with {effective}")
 
 
 # ============================================================
@@ -558,6 +604,14 @@ def train(
             f"Expected {NUM_CLIENTS} simulated clients, "
             f"got {num_partitions}."
         )
+
+    # Reproducibility: seed weight init, dropout and batch order when the
+    # run config supplies a seed. Without it these stay unseeded, which is
+    # the behaviour of the originally released runs.
+    run_seed = msg.content["config"].get("seed", -1)
+
+    if int(run_seed) >= 0:
+        set_run_seed(int(run_seed), client_id)
 
     # --------------------------------------------------------
     # Receive global model

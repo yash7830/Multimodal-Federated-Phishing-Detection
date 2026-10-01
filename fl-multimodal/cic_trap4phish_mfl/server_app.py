@@ -705,6 +705,36 @@ def main(
         )
     )
 
+    # Seed of the run. -1 (the default) leaves weight initialization
+    # unseeded, which reproduces the behaviour of the original runs.
+    run_seed = int(
+        context.run_config.get(
+            "seed",
+            -1,
+        )
+    )
+
+    # Per-round test metrics, used for the convergence figure. Off by
+    # default because it scores the full 15,860-file test set after every
+    # round, which roughly doubles the cost of a short run.
+    log_per_round = bool(
+        context.run_config.get(
+            "log-per-round",
+            False,
+        )
+    )
+
+    if run_seed >= 0:
+
+        import random as _random
+
+        import numpy as _np
+
+        _random.seed(run_seed)
+        _np.random.seed(run_seed)
+        torch.manual_seed(run_seed)
+        torch.cuda.manual_seed_all(run_seed)
+
     model = MultiModalMFLModel()
 
     initial_arrays = ArrayRecord(
@@ -805,6 +835,66 @@ def main(
 
     print()
 
+    # --------------------------------------------------------
+    # Per-round evaluation on the global test set (Figure 8)
+    # --------------------------------------------------------
+
+    round_history: list[dict] = []
+
+    def evaluate_global(server_round: int, arrays: ArrayRecord):
+        """Score the aggregated model on the held-out test set."""
+
+        from sklearn.metrics import accuracy_score, f1_score
+
+        from .data import get_global_test_data
+
+        probe = MultiModalMFLModel()
+        probe.load_state_dict(arrays.to_torch_state_dict())
+        probe.eval()
+
+        row = {"round": server_round}
+        all_true, all_pred = [], []
+
+        for modality in ("PDF", "HTML", "Word", "Excel"):
+
+            X, y = get_global_test_data(modality)
+
+            with torch.no_grad():
+                logits = probe.forward_single(
+                    modality,
+                    torch.tensor(X, dtype=torch.float32),
+                )
+                prob = torch.sigmoid(logits).cpu().numpy().ravel()
+
+            pred = (prob >= 0.5).astype(int)
+            row[modality] = float(f1_score(y, pred, zero_division=0))
+
+            all_true.append(y)
+            all_pred.append(pred)
+
+        import numpy as _np
+
+        true = _np.concatenate(all_true)
+        pred = _np.concatenate(all_pred)
+
+        row["pooled_f1"] = float(f1_score(true, pred, zero_division=0))
+        row["pooled_accuracy"] = float(accuracy_score(true, pred))
+
+        round_history.append(row)
+
+        print(
+            f"[ROUND {server_round}] pooled F1={row['pooled_f1']:.4f} "
+            f"PDF={row['PDF']:.4f} HTML={row['HTML']:.4f} "
+            f"Word={row['Word']:.4f} Excel={row['Excel']:.4f}"
+        )
+
+        return MetricRecord(
+            {
+                "test_pooled_f1": row["pooled_f1"],
+                "test_pooled_accuracy": row["pooled_accuracy"],
+            }
+        )
+
     result = strategy.start(
         grid=grid,
         initial_arrays=initial_arrays,
@@ -814,9 +904,11 @@ def main(
                 "local-epochs": local_epochs,
                 "batch-size": batch_size,
                 "proximal-mu": proximal_mu,
+                "seed": run_seed,
             }
         ),
         num_rounds=num_rounds,
+        evaluate_fn=evaluate_global if log_per_round else None,
     )
 
     # --------------------------------------------------------
@@ -850,6 +942,28 @@ def main(
         result.arrays.to_torch_state_dict(),
         output_path,
     )
+
+    # --------------------------------------------------------
+    # Per-round history (Figure 8)
+    # --------------------------------------------------------
+
+    if round_history:
+
+        import json
+
+        history_path = (
+            project_root
+            / "results"
+            / "figures"
+            / f"convergence_{algorithm}.json"
+        )
+
+        history_path.parent.mkdir(parents=True, exist_ok=True)
+        history_path.write_text(
+            json.dumps(round_history, indent=2), encoding="utf-8"
+        )
+
+        print(f"Saved per-round test metrics:\n{history_path}")
 
     # --------------------------------------------------------
     # Communication overhead

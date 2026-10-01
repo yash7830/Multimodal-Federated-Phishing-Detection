@@ -81,3 +81,7 @@ algorithm = "fedavg"
 fraction-train = 1.0
 fraction-evaluate = 1.0
 measure-communication = true
+# -1 leaves weight init / dropout / batch order unseeded (original behaviour).
+seed = -1
+# Score the full test set after every round (for the convergence figure).
+log-per-round = false
