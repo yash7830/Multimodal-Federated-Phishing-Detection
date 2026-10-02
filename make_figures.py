@@ -251,48 +251,57 @@ def pick_files(model: MultiModalMFLModel):
     )
 
 
-def figure_lime() -> None:
-    """SHAP and LIME side by side for the two files named in the paper."""
+def _fmt(value: float) -> str:
+    """Whole numbers with thousands separators, others to 4 significant figures."""
 
-    import shap
-    from lime.lime_tabular import LimeTabularExplainer
+    return f"{int(value):,}" if float(value).is_integer() else f"{value:.4g}"
+
+
+def figure_lime() -> None:
+    """
+    SHAP and LIME side by side for the two files named in the paper.
+
+    Uses the deployed tool's own explain() on the raw test row, so the
+    figure shows exactly what an analyst sees: permutation SHAP with an
+    independent masker, and LIME rules in the original feature units.
+    """
+
+    from final_inference.xai import explain
 
     print("Figure 12 - local explanations for two test files")
 
     model = load_fedprox()
     cases = pick_files(model)
 
-    for modality, _, prob, label, idx in cases:
+    fig, axes = plt.subplots(2, 2, figsize=(13, 8.2))
+
+    for row, (modality, _, prob, label, idx) in enumerate(cases):
+
+        # Same test row, in original units (get_global_test_data is the
+        # scaled version of global_split's X_test, in the same order).
+        _, _, X_test_raw, _ = global_split(modality)
+        raw = X_test_raw[idx].astype(np.float64)
+
+        result = explain(model, modality, raw)
+
         kind = "malicious" if label == 1 else "benign"
         print(f"  {modality:5s} test index {idx:5d}  true={kind:9s} "
               f"p(malicious)={prob:.4f}")
 
-    fig, axes = plt.subplots(2, 2, figsize=(13, 8.2))
-
-    for row, (modality, x, prob, label, idx) in enumerate(cases):
-
-        features = DATASETS[modality]["features"]
-        X_train, y_train, _, _ = global_split(modality)
-        X_train_s = scaler(modality).transform(X_train).astype(np.float32)
-        f = predict_fn(model, modality)
-
         # ---------------- SHAP (local) ----------------
-        background = X_train_s[
-            RNG.choice(len(X_train_s), SHAP_BACKGROUND, replace=False)
-        ]
-        explainer = shap.KernelExplainer(f, background)
-        sv = np.asarray(
-            explainer.shap_values(x.reshape(1, -1), silent=True)
-        ).ravel()
+        shap_rows = result["shap"]["features"][::-1]
+        sv = [r["shap_value"] for r in shap_rows]
 
-        order = np.argsort(np.abs(sv))
         ax = axes[row, 0]
         ax.barh(
-            range(len(sv)), sv[order],
-            color=[C_MAL if v > 0 else C_BEN for v in sv[order]], height=0.68,
+            range(len(sv)), sv,
+            color=[C_MAL if v > 0 else C_BEN for v in sv], height=0.68,
         )
         ax.set_yticks(range(len(sv)))
-        ax.set_yticklabels([features[i] for i in order], fontsize=7.6)
+        ax.set_yticklabels(
+            [f"{r['feature']} = {_fmt(r['value'])}" for r in shap_rows],
+            fontsize=7.4,
+        )
         ax.axvline(0, color="#666666", linewidth=0.8)
         ax.set_xlabel("SHAP value (effect on malicious score)", fontsize=8.5)
         ax.set_title("SHAP", fontsize=10, fontweight="600", pad=7)
@@ -300,24 +309,9 @@ def figure_lime() -> None:
         style(ax)
 
         # ---------------- LIME (local) ----------------
-        lime_explainer = LimeTabularExplainer(
-            X_train_s,
-            feature_names=features,
-            class_names=["benign", "malicious"],
-            discretize_continuous=True,
-            random_state=42,
-        )
-
-        exp = lime_explainer.explain_instance(
-            x,
-            lambda z: np.column_stack([1.0 - f(z), f(z)]),
-            num_features=len(features),
-            num_samples=1000,
-        )
-
-        pairs = exp.as_list()
-        conds = [c for c, _ in pairs][::-1]
-        weights = [w for _, w in pairs][::-1]
+        lime_rows = result["lime"]["features"][::-1]
+        conds = [r["condition"] for r in lime_rows]
+        weights = [r["weight"] for r in lime_rows]
 
         ax = axes[row, 1]
         ax.barh(
