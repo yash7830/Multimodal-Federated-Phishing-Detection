@@ -463,14 +463,16 @@ Risk thresholds on malicious probability: `<0.20` LOW, `<0.50` MODERATE, `<0.80`
 narrates the SHAP/LIME already computed.
 
 A **local glossary** always runs (no extra packages, no network). Pass `--llm` to
-also send that structured briefing to an OpenAI-compatible chat model:
+also send that structured briefing to Google Gemini:
 
 ```bash
-export OPENAI_API_KEY=...                 # or GROQ_API_KEY / XAI_LLM_API_KEY
-export XAI_LLM_MODEL=gpt-4o-mini          # optional
-export XAI_LLM_BASE_URL=https://api.openai.com/v1   # or https://api.groq.com/openai/v1
+export GEMINI_API_KEY=...                 # or GOOGLE_API_KEY
+export XAI_LLM_MODEL=gemini-3.5-flash     # optional, this is the default
 python -m final_inference.final_detector /path/to/file.pdf --llm
 ```
+
+Requires `google-genai`. Without it, or without a key, the detector prints the
+local glossary and says so in a `[NOTE]` line.
 
 The prompt is constrained to the features it is given, must report SHAP/LIME
 disagreement instead of picking a winner, and must not invent file contents.
@@ -530,7 +532,7 @@ Then verify:
 python docs/smoke_test.py
 ```
 
-All eleven checks must pass. If the dataset checks fail, your clone is missing `dataset/`.
+All 14 checks must pass. If the dataset checks fail, your clone is missing `dataset/`.
 
 If you run Flower from an unusual working directory, set the project root explicitly:
 

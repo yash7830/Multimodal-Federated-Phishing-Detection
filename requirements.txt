@@ -33,7 +33,7 @@
 #  Then verify the install actually works:
 #      python docs/smoke_test.py
 #
-#  All eleven checks must pass. If the dataset checks fail, your clone is
+#  All 14 checks must pass. If the dataset checks fail, your clone is
 #  missing the dataset/ folder - see the README.
 # =====================================================================
 #
@@ -75,6 +75,9 @@ pymupdf==1.28.2
 beautifulsoup4==4.15.0
 python-docx==1.2.0
 openpyxl==3.1.5
+
+# ---- Plain-language XAI layer ----
+google-genai==2.27.0
 
 # ---- Demonstration frontend ----
 streamlit==1.63.0
