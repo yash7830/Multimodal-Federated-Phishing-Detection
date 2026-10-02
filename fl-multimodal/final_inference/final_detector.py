@@ -17,6 +17,9 @@ Pipeline:
           Risk level
                 ↓
             SHAP + LIME
+                ↓
+     Plain-language briefing
+     (local glossary, or Gemini with --llm)
 
 This is the final direct-file inference wrapper.
 
@@ -56,11 +59,24 @@ from final_inference.xai import (
     explain,
 )
 
+from final_inference.llm_explain import (
+    narrate_xai,
+)
+
 # ============================================================
 # CONFIGURATION
 # ============================================================
 
 from cic_trap4phish_mfl.data import PROJECT_ROOT
+
+# Load GEMINI_API_KEY (and friends) from the project's .env file, if present.
+# Existing environment variables are never overridden.
+try:
+    from dotenv import load_dotenv
+
+    load_dotenv(PROJECT_ROOT / ".env")
+except ImportError:
+    pass
 
 MODEL_PATH = (
     PROJECT_ROOT
@@ -227,6 +243,10 @@ def predict_features(
 
 def detect_file(
     file_path: Path,
+    with_llm: bool = False,
+    llm_api_key: str | None = None,
+    llm_model: str | None = None,
+    llm_base_url: str | None = None,
 ) -> dict[str, Any]:
     """
     Complete direct-file detection pipeline.
@@ -240,6 +260,17 @@ def detect_file(
         5. Generate SHAP explanation.
         6. Generate LIME explanation.
         7. Assign risk level.
+        8. Narrate SHAP/LIME in plain language
+           (local glossary, or Gemini when with_llm=True).
+
+    Notes
+    -----
+    llm_api_key : Gemini API key. Falls back to GEMINI_API_KEY /
+                  GOOGLE_API_KEY from the environment or .env.
+    llm_model   : Gemini model name (default: XAI_LLM_MODEL or
+                  gemini-3.5-flash).
+    llm_base_url: Deprecated and ignored. Kept only so existing callers
+                  (e.g. app.py) that still pass it do not break.
     """
 
     file_path = (
@@ -317,7 +348,7 @@ def detect_file(
     )
 
     # --------------------------------------------------------
-    # SHAP
+    # SHAP + LIME
     # --------------------------------------------------------
 
     print(
@@ -325,27 +356,18 @@ def detect_file(
     )
 
     xai_result = explain(
-    model,
-    modality,
-    feature_vector,
+        model,
+        modality,
+        feature_vector,
     )
 
-    shap_result = xai_result[
-    "shap"
-    ]
-
-
-    # --------------------------------------------------------
-    # LIME
-    # --------------------------------------------------------
+    shap_result = xai_result["shap"]
 
     print(
         "[XAI] Generating LIME explanation..."
     )
 
-    lime_result = xai_result[
-    "lime"
-    ]
+    lime_result = xai_result["lime"]
 
     # --------------------------------------------------------
     # Final result
@@ -361,6 +383,30 @@ def detect_file(
             feature_vector,
         )
     }
+
+    briefing_input = {
+        "file": str(file_path),
+        "modality": modality,
+        "prediction": prediction,
+        "malicious_probability": malicious_probability,
+        "normal_probability": 1.0 - malicious_probability,
+        "confidence": float(confidence),
+        "risk_level": risk,
+        "shap": shap_result,
+        "lime": lime_result,
+    }
+
+    print(
+        "[XAI] Writing plain-language explanation..."
+    )
+
+    # base_url is intentionally NOT forwarded: the Gemini SDK has no use for it.
+    llm_result = narrate_xai(
+        briefing_input,
+        with_llm=with_llm,
+        api_key=llm_api_key,
+        model=llm_model,
+    )
 
     return {
 
@@ -400,6 +446,9 @@ def detect_file(
 
         "lime":
             lime_result,
+
+        "llm_explanation":
+            llm_result,
     }
 
 
@@ -512,6 +561,26 @@ def print_result(
             f"weight={item['weight']:+.6f}"
         )
 
+    briefing = result.get("llm_explanation") or {}
+    narrative = briefing.get("narrative")
+
+    if narrative:
+        print()
+        print("=" * 90)
+        source = briefing.get("source", "template")
+        model_name = briefing.get("model")
+        title = "PLAIN-LANGUAGE EXPLANATION"
+        if source in ("llm", "gemini") and model_name:
+            title += f"  (Gemini: {model_name})"
+        else:
+            title += "  (local glossary)"
+        print(title)
+        print("=" * 90)
+        print(narrative)
+        if briefing.get("error"):
+            print()
+            print(f"[NOTE] {briefing['error']}")
+
     print("=" * 90)
 
 
@@ -561,7 +630,8 @@ def main() -> None:
         description=(
             "Direct-file CIC-Trap4Phish "
             "MFL FedProx detector with "
-            "SHAP and LIME."
+            "SHAP, LIME, and a plain-language "
+            "XAI briefing."
         )
     )
 
@@ -582,6 +652,27 @@ def main() -> None:
         ),
     )
 
+    parser.add_argument(
+        "--llm",
+        action="store_true",
+        help=(
+            "Narrate SHAP/LIME with Google Gemini. "
+            "Requires GEMINI_API_KEY (or GOOGLE_API_KEY) in the "
+            "environment or .env. Without a key the local "
+            "glossary is used."
+        ),
+    )
+
+    parser.add_argument(
+        "--llm-model",
+        type=str,
+        default=None,
+        help=(
+            "Gemini model name. "
+            "Default: XAI_LLM_MODEL or gemini-3.5-flash."
+        ),
+    )
+
     args = parser.parse_args()
 
     try:
@@ -589,7 +680,9 @@ def main() -> None:
         result = detect_file(
             Path(
                 args.file
-            )
+            ),
+            with_llm=args.llm,
+            llm_model=args.llm_model,
         )
 
         print_result(

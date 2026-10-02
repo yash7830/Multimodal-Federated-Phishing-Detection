@@ -33,7 +33,7 @@
 #  Then verify the install actually works:
 #      python docs/smoke_test.py
 #
-#  All ten checks must pass. If the dataset checks fail, your clone is
+#  All eleven checks must pass. If the dataset checks fail, your clone is
 #  missing the dataset/ folder - see the README.
 # =====================================================================
 #

@@ -46,6 +46,8 @@ NORMAL / MALICIOUS
         ▼  malicious probability + normal probability + confidence + risk level
         │
         ▼  SHAP + LIME
+        │
+        ▼  plain-language briefing (glossary / optional LLM)
 ```
 
 Federated training uses the CSV feature tables, not raw files:
@@ -450,10 +452,28 @@ python -m final_inference.final_detector /path/to/file.xlsx --json-output out.js
 
 Pipeline: detect modality → extract that modality's features → load FedProx weights →
 scale → predict → malicious probability, normal probability, confidence → risk level →
-SHAP → LIME.
+SHAP → LIME → plain-language briefing (local glossary, optional LLM).
 
 Risk thresholds on malicious probability: `<0.20` LOW, `<0.50` MODERATE, `<0.80` HIGH,
 `≥0.80` CRITICAL.
+
+### Plain-language XAI layer
+
+`fl-multimodal/final_inference/llm_explain.py` never changes the verdict. It only
+narrates the SHAP/LIME already computed.
+
+A **local glossary** always runs (no extra packages, no network). Pass `--llm` to
+also send that structured briefing to an OpenAI-compatible chat model:
+
+```bash
+export OPENAI_API_KEY=...                 # or GROQ_API_KEY / XAI_LLM_API_KEY
+export XAI_LLM_MODEL=gpt-4o-mini          # optional
+export XAI_LLM_BASE_URL=https://api.openai.com/v1   # or https://api.groq.com/openai/v1
+python -m final_inference.final_detector /path/to/file.pdf --llm
+```
+
+The prompt is constrained to the features it is given, must report SHAP/LIME
+disagreement instead of picking a winner, and must not invent file contents.
 
 ## 20. Frontend
 
@@ -463,8 +483,10 @@ streamlit run app.py
 
 Opens on `http://localhost:8501`. Upload one PDF / HTML / DOCX / XLSX file and the page
 shows file name, detected modality, prediction, malicious probability, normal
-probability, confidence, risk level, a plain-language reading of the verdict, then SHAP
-and LIME explanations and the extracted feature table.
+probability, confidence, risk level, a SHAP/LIME briefing in ordinary language,
+then SHAP and LIME charts and the extracted feature table. The sidebar can
+enable a live LLM for that briefing when an API key is present; otherwise the
+local feature glossary is used.
 
 To generate test documents first:
 
@@ -508,7 +530,7 @@ Then verify:
 python docs/smoke_test.py
 ```
 
-All ten checks must pass. If the dataset checks fail, your clone is missing `dataset/`.
+All eleven checks must pass. If the dataset checks fail, your clone is missing `dataset/`.
 
 If you run Flower from an unusual working directory, set the project root explicitly:
 

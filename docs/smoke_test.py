@@ -2,20 +2,34 @@
 End-to-end smoke tests for the CIC-Trap4Phish final project.
 
 Verifies the environment, the datasets, the four final models, the result
-files, and direct-file inference on all four modalities.
+files, direct-file inference on all four modalities, and the plain-language
+XAI layer (local glossary + optional Gemini).
 
 Run from anywhere with the project venv active:
 
     python docs/smoke_test.py
+
+Optional live Gemini check (needs GEMINI_API_KEY in .env or the environment):
+
+    RUN_LIVE_LLM=1 python docs/smoke_test.py
 
 Exits non-zero if any check fails.
 """
 
 from __future__ import annotations
 
+import os
 import sys
 import tempfile
 from pathlib import Path
+
+# Remember real keys (used only by the optional live test), then blank them so
+# the default run is fully offline and always uses the local glossary.
+# Empty string rather than pop(): load_dotenv() will not override a variable
+# that already exists in the environment.
+_REAL_KEYS = {v: os.environ.get(v, "") for v in ("GEMINI_API_KEY", "GOOGLE_API_KEY")}
+for _v in ("GEMINI_API_KEY", "GOOGLE_API_KEY", "GROQ_API_KEY"):
+    os.environ[_v] = ""
 
 ROOT = Path(__file__).resolve().parents[1]
 FL = ROOT / "fl-multimodal"
@@ -36,6 +50,57 @@ def check(name, fn):
     except Exception as exc:  # noqa: BLE001 - reported, then summarised
         errors.append((name, exc))
         print(f"FAIL  {name}: {type(exc).__name__}: {exc}")
+
+
+# Shared fixture for the XAI narration tests.
+FAKE_XAI = {
+    "file": "sample.html",
+    "modality": "HTML",
+    "prediction": "MALICIOUS",
+    "malicious_probability": 0.91,
+    "normal_probability": 0.09,
+    "confidence": 0.91,
+    "risk_level": "CRITICAL",
+    "shap": {
+        "base_value": 0.4,
+        "features": [
+            {
+                "feature": "form_count",
+                "value": 2.0,
+                "shap_value": 0.22,
+                "direction": "SUPPORTS_MALICIOUS",
+            },
+            {
+                "feature": "embedded_js_count",
+                "value": 5.0,
+                "shap_value": 0.11,
+                "direction": "SUPPORTS_MALICIOUS",
+            },
+            {
+                "feature": "internal_link_count",
+                "value": 8.0,
+                "shap_value": -0.04,
+                "direction": "SUPPORTS_NORMAL",
+            },
+        ],
+    },
+    "lime": {
+        "features": [
+            {
+                "feature": "form_count",
+                "condition": "form_count > 1.00",
+                "weight": 0.18,
+                "direction": "SUPPORTS_MALICIOUS",
+            },
+            {
+                "feature": "script_entropy",
+                "condition": "script_entropy > 4.43",
+                "weight": -0.05,
+                "direction": "SUPPORTS_NORMAL",
+            },
+        ],
+    },
+}
 
 
 # ------------------------------------------------------------------
@@ -83,6 +148,15 @@ def test_streamlit_app_present():
 
     ast.parse(app.read_text(encoding="utf-8"))
     print("      app.py parses")
+
+
+def test_gemini_sdk_installed():
+    """The Gemini SDK must be importable (replaces the old Groq client)."""
+
+    from google import genai  # noqa: F401
+    from google.genai import types  # noqa: F401
+
+    print("      google-genai importable")
 
 
 # ------------------------------------------------------------------
@@ -323,10 +397,21 @@ def test_direct_file_inference():
         if not result.get("lime", {}).get("features"):
             raise AssertionError(f"{filename}: no LIME explanation")
 
+        briefing = result.get("llm_explanation") or {}
+        if not briefing.get("narrative"):
+            raise AssertionError(f"{filename}: no plain-language briefing")
+        # API keys are blanked at the top of this file, so the briefing
+        # must come from the local glossary even if the app defaults to LLM.
+        if briefing.get("source") != "template":
+            raise AssertionError(
+                f"{filename}: smoke test expected local glossary, "
+                f"got source={briefing.get('source')}"
+            )
+
         print(
             f"      {expected_modality:6s} {result['prediction']:9s} "
             f"p={result['malicious_probability']:.4f} "
-            f"risk={result['risk_level']:8s} SHAP+LIME ok"
+            f"risk={result['risk_level']:8s} SHAP+LIME+glossary ok"
         )
 
     print(
@@ -337,11 +422,75 @@ def test_direct_file_inference():
 
 
 # ------------------------------------------------------------------
+# 6. Plain-language XAI layer (glossary + Gemini)
+# ------------------------------------------------------------------
+
+
+def test_llm_glossary():
+    """Local XAI narration must run without a network or API key."""
+
+    from final_inference.llm_explain import narrate_xai
+
+    briefing = narrate_xai(FAKE_XAI, with_llm=False)
+
+    if briefing["source"] != "template":
+        raise AssertionError(briefing["source"])
+    if "malicious" not in briefing["narrative"].lower():
+        raise AssertionError("briefing omitted the verdict")
+    if "form_count" not in briefing["narrative"]:
+        raise AssertionError("briefing omitted SHAP features")
+
+    print("      glossary briefing mentions verdict + form_count")
+
+
+def test_llm_falls_back_without_key():
+    """With no key, with_llm=True must degrade to the glossary, not crash."""
+
+    from final_inference.llm_explain import narrate_xai
+
+    briefing = narrate_xai(FAKE_XAI, with_llm=True)
+
+    if briefing["source"] != "template":
+        raise AssertionError(
+            f"expected template fallback, got source={briefing['source']}"
+        )
+    if not briefing.get("narrative"):
+        raise AssertionError("fallback produced an empty narrative")
+
+    print("      no key -> glossary fallback ok")
+
+
+def test_llm_gemini_live():
+    """Optional real Gemini call. Needs RUN_LIVE_LLM=1 and a key."""
+
+    if os.environ.get("RUN_LIVE_LLM") != "1" or not any(_REAL_KEYS.values()):
+        print("      SKIPPED (set RUN_LIVE_LLM=1 and GEMINI_API_KEY to run)")
+        return
+
+    # Restore the real keys that were blanked at import time.
+    os.environ.update({k: v for k, v in _REAL_KEYS.items() if v})
+
+    from final_inference.llm_explain import narrate_xai
+
+    briefing = narrate_xai(FAKE_XAI, with_llm=True)
+
+    # final_detector.print_result treats source == "llm" as an LLM briefing.
+    if briefing["source"] not in ("llm", "gemini"):
+        raise AssertionError(f"expected llm, got source={briefing['source']}")
+    narrative = briefing["narrative"].lower()
+    if "form_count" not in narrative and "form count" not in narrative:
+        raise AssertionError("Gemini briefing omitted the top SHAP feature")
+
+    print("      live Gemini briefing ok")
+
+
+# ------------------------------------------------------------------
 
 if __name__ == "__main__":
 
     check("environment imports", test_imports)
     check("streamlit app present", test_streamlit_app_present)
+    check("gemini sdk installed", test_gemini_sdk_installed)
     check("dataset paths + feature schemas", test_datasets)
     check("shared test split (15,860)", test_split_sizes)
     check("trained models on disk", test_models_on_disk)
@@ -350,11 +499,14 @@ if __name__ == "__main__":
     check("comparison graphs", test_graphs)
     check("communication overhead", test_communication)
     check("direct-file inference (4 modalities)", test_direct_file_inference)
+    check("plain-language XAI glossary", test_llm_glossary)
+    check("LLM falls back without key", test_llm_falls_back_without_key)
+    check("live Gemini briefing (optional)", test_llm_gemini_live)
 
     print()
 
     if errors:
-        print(f"FAILED {len(errors)} of 10")
+        print(f"FAILED {len(errors)} of 14")
         for name, exc in errors:
             print(f"  {name}: {exc}")
         sys.exit(1)

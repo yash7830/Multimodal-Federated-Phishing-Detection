@@ -3,7 +3,8 @@ Multimodal Federated Phishing Detection — Streamlit demonstration frontend.
 
 Upload one PDF / HTML / DOCX / XLSX file. The app detects the modality,
 extracts that modality's feature schema, runs the trained MFL FedProx
-global model, and shows the prediction with SHAP and LIME explanations.
+global model, and shows the prediction with SHAP, LIME, and a
+plain-language XAI briefing (local glossary, or Google Gemini).
 
 Run:
 
@@ -12,6 +13,8 @@ Run:
 
 from __future__ import annotations
 
+import hashlib
+import os
 import sys
 import tempfile
 from pathlib import Path
@@ -28,6 +31,10 @@ FL_ROOT = PROJECT_ROOT / "fl-multimodal"
 
 if str(FL_ROOT) not in sys.path:
     sys.path.insert(0, str(FL_ROOT))
+
+from final_inference.llm_explain import DEFAULT_GEMINI_MODEL, load_project_dotenv
+
+load_project_dotenv()
 
 st.set_page_config(
     page_title="Multimodal Federated Phishing Detection",
@@ -52,6 +59,22 @@ def load_detector():
     from final_inference.final_detector import detect_file
 
     return detect_file
+
+
+@st.cache_data(show_spinner=False)
+def run_detection(file_bytes: bytes, suffix: str):
+    """Run extraction + FedProx + SHAP/LIME once per uploaded file."""
+
+    detect_file = load_detector()
+
+    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as handle:
+        handle.write(file_bytes)
+        staged_path = Path(handle.name)
+
+    try:
+        return detect_file(staged_path, with_llm=False)
+    finally:
+        staged_path.unlink(missing_ok=True)
 
 
 def bar_chart(labels, values, title, xlabel):
@@ -135,6 +158,66 @@ space; the classifier on top is federated across all clients.
         icon="ℹ️",
     )
 
+    st.header("Plain-language XAI")
+
+    st.caption(
+        "A local glossary always translates SHAP and LIME. Optionally, "
+        "Google Gemini rewrites that briefing. The classifier verdict is "
+        "never sent back through the model as a new decision."
+    )
+
+    use_llm = st.checkbox(
+        "Explain with Google Gemini",
+        value=False,
+        help="Off still produces a readable briefing from the feature glossary.",
+    )
+
+    llm_api_key = ""
+    llm_model = ""
+
+    if use_llm:
+        llm_model = st.text_input(
+            "Model",
+            value=os.environ.get("XAI_LLM_MODEL") or DEFAULT_GEMINI_MODEL,
+        )
+
+        llm_api_key = st.text_input(
+            "Gemini API key",
+            type="password",
+            value="",
+            help=(
+                "Session only. Prefer GEMINI_API_KEY in .env, the "
+                "environment, or Streamlit secrets."
+            ),
+        )
+
+        if not llm_api_key:
+            try:
+                secret_key = st.secrets.get("GEMINI_API_KEY") or st.secrets.get(
+                    "GOOGLE_API_KEY"
+                )
+            except Exception:  # noqa: BLE001 - secrets.toml is optional
+                secret_key = None
+            llm_api_key = (
+                secret_key
+                or os.environ.get("GEMINI_API_KEY")
+                or os.environ.get("GOOGLE_API_KEY")
+                or ""
+            )
+            if llm_api_key:
+                st.caption(
+                    "Using an API key from .env, the environment, or "
+                    "Streamlit secrets."
+                )
+            else:
+                st.warning("No API key yet — the local glossary will be used.")
+
+        st.caption(
+            "Privacy: only the file's name, its extracted feature values, "
+            "and the SHAP/LIME results are sent to Gemini — never the "
+            "file itself."
+        )
+
 # ====================================================================
 # Upload
 # ====================================================================
@@ -149,26 +232,41 @@ if uploaded is None:
     st.info("Upload a PDF, HTML, DOCX, or XLSX file to run detection.")
     st.stop()
 
-# Extractors work on real paths, so stage the upload to a temp file.
 suffix = Path(uploaded.name).suffix or ".bin"
-
-with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as handle:
-    handle.write(uploaded.getbuffer())
-    staged_path = Path(handle.name)
+file_bytes = bytes(uploaded.getbuffer())
 
 try:
-    detect_file = load_detector()
-
     with st.spinner("Extracting features, running MFL FedProx, explaining…"):
-        result = detect_file(staged_path)
+        result = run_detection(file_bytes, suffix)
+
+    from final_inference.llm_explain import narrate_xai
+
+    # Streamlit reruns this script on every widget click. Remember successful
+    # briefings per (file, LLM on/off, model) so we don't call Gemini again
+    # (and burn quota) each time. Failed calls are not stored, so they retry.
+    briefing_store = st.session_state.setdefault("briefings", {})
+    briefing_key = (
+        hashlib.sha256(file_bytes).hexdigest(),
+        bool(use_llm),
+        llm_model or "",
+    )
+
+    if briefing_key in briefing_store:
+        result["llm_explanation"] = briefing_store[briefing_key]
+    else:
+        with st.spinner("Writing the plain-language briefing…"):
+            result["llm_explanation"] = narrate_xai(
+                result,
+                with_llm=use_llm,
+                api_key=llm_api_key or None,
+                model=llm_model or None,
+            )
+        if not result["llm_explanation"].get("error"):
+            briefing_store[briefing_key] = result["llm_explanation"]
 
 except Exception as exc:  # noqa: BLE001 - surfaced to the user verbatim
     st.error(f"Detection failed: {type(exc).__name__}: {exc}")
-    staged_path.unlink(missing_ok=True)
     st.stop()
-
-finally:
-    staged_path.unlink(missing_ok=True)
 
 # ====================================================================
 # Result
@@ -209,27 +307,20 @@ st.progress(
     text=f"Malicious probability {malicious_p:.2%}",
 )
 
-# ---- plain-language reading of the result ----
+briefing = result.get("llm_explanation") or {}
+if briefing.get("narrative"):
+    source = briefing.get("source", "template")
+    if source in ("llm", "gemini"):
+        caption = f"Gemini briefing ({briefing.get('model') or 'chat model'})"
+    else:
+        caption = "Local glossary briefing (no LLM)"
 
-if prediction == "MALICIOUS":
-    meaning = (
-        f"The model classified this {result['modality']} file as "
-        f"**malicious** with {malicious_p:.1%} probability, giving a "
-        f"**{risk}** risk level. The features below pushed the decision "
-        f"toward malicious. Treat the file as untrusted: do not open it "
-        f"outside a sandbox, and do not enable macros or active content."
-    )
-else:
-    meaning = (
-        f"The model classified this {result['modality']} file as "
-        f"**normal** with {normal_p:.1%} probability, giving a "
-        f"**{risk}** risk level. Nothing in the extracted features "
-        f"strongly resembles the malicious samples in training. This is a "
-        f"statistical judgement on {result['feature_count']} features, "
-        f"not a guarantee — it is not a substitute for antivirus scanning."
-    )
-
-st.markdown(f"**What this means** — {meaning}")
+    st.divider()
+    st.subheader("Plain-language explanation")
+    st.caption(caption)
+    st.markdown(briefing["narrative"])
+    if briefing.get("error"):
+        st.info(briefing["error"])
 
 # ====================================================================
 # Explanations

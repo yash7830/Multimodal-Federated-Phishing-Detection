@@ -29,6 +29,10 @@ Thumbs.db
 *:Zone.Identifier
 *Zone.Identifier
 
+# Secrets
+.env
+.env.*
+
 # Logs and temporary files
 *.log
 *.tmp
